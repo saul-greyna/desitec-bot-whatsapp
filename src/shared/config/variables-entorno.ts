@@ -57,6 +57,13 @@ const esquemaEntorno = z
     WHATSAPP_PAUSAR_SEGUIMIENTOS_POR_RESPUESTA: booleanoDeCadena.default(false),
     WHATSAPP_BOT_ACTIVO: booleanoDeCadena.default(false),
     WHATSAPP_BOT_NUMEROS_PERMITIDOS: listaDeNumeros,
+    IA_ACTIVA: booleanoDeCadena.default(false),
+    IA_PROVEEDOR: z.enum(['gemini']).default('gemini'),
+    IA_MODELO: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+    GEMINI_API_KEY: cadenaNoVacia,
+    IA_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(4_000),
+    IA_MODO: z.enum(['sombra', 'asistido', 'total']).default('asistido'),
+    IA_MAX_TOKENS_SALIDA: z.coerce.number().int().min(64).max(4_096).default(256),
     API_INTERNAL_KEY: cadenaNoVacia,
     WEBHOOK_BODY_LIMIT: z.coerce.number().int().positive().default(1_048_576),
     WHATSAPP_ACCOUNTS: z
@@ -96,6 +103,32 @@ const esquemaEntorno = z
   })
 
 export type VariablesEntorno = z.infer<typeof esquemaEntorno>
+
+export type ConfiguracionIA = {
+  activa: boolean
+  proveedor: 'gemini'
+  modelo: string
+  claveApi: string | null
+  timeoutMs: number
+  modo: 'sombra' | 'asistido' | 'total'
+  maxTokensSalida: number
+}
+
+/**
+ * Traduce las variables de entorno ya validadas a una configuración tipada.
+ * El adaptador recibe este objeto; nunca lee `process.env` por su cuenta.
+ */
+export function configuracionIA(entorno: VariablesEntorno): ConfiguracionIA {
+  return {
+    activa: entorno.IA_ACTIVA,
+    proveedor: entorno.IA_PROVEEDOR,
+    modelo: entorno.IA_MODELO,
+    claveApi: entorno.GEMINI_API_KEY ?? null,
+    timeoutMs: entorno.IA_TIMEOUT_MS,
+    modo: entorno.IA_MODO,
+    maxTokensSalida: entorno.IA_MAX_TOKENS_SALIDA,
+  }
+}
 
 export function cargarVariablesEntorno(fuente: NodeJS.ProcessEnv = process.env): VariablesEntorno {
   const resultado = esquemaEntorno.safeParse(fuente)
