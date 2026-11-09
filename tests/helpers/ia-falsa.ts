@@ -12,6 +12,7 @@ import type {
 export function salidaIA(overrides: Partial<SalidaInterpretacionIA> = {}): SalidaInterpretacionIA {
   return {
     sugerencias: {},
+    respuesta: null,
     requiereAclaracion: false,
     intencion: null,
     referencias: [],
@@ -39,9 +40,7 @@ export class ClienteGenAIFalso implements ClienteGenAI {
 
   constructor(
     private readonly respuestas: readonly (
-      | InteraccionGemini
-      | Error
-      | Promise<InteraccionGemini>
+      InteraccionGemini | Error | Promise<InteraccionGemini>
     )[],
   ) {}
 
