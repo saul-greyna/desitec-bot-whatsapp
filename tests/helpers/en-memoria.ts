@@ -630,11 +630,12 @@ export type ProveedorMensajesFalsoOpciones = {
 
 export class ProveedorMensajesFalso implements ProveedorMensajes {
   readonly envios: EntradaEnviarMensaje[] = []
-  private readonly idMensajeMeta: string
+  private readonly idMensajeMeta: string | undefined
   private readonly error: Error | undefined
+  private secuencia = 0
 
   constructor(opciones: ProveedorMensajesFalsoOpciones = {}) {
-    this.idMensajeMeta = opciones.idMensajeMeta ?? 'wamid.SALIENTE.FALSO'
+    this.idMensajeMeta = opciones.idMensajeMeta
     this.error = opciones.error
   }
 
@@ -643,7 +644,11 @@ export class ProveedorMensajesFalso implements ProveedorMensajes {
     if (this.error) {
       throw this.error
     }
-    return { idMensajeMeta: this.idMensajeMeta }
+    // Igual que los proveedores reales, cada envío debe tener un id único: la
+    // tabla mensajes tiene un índice único sobre id_mensaje_meta.
+    const idMensajeMeta = this.idMensajeMeta ?? `wamid.SALIENTE.FALSO.${this.secuencia}`
+    this.secuencia += 1
+    return { idMensajeMeta }
   }
 }
 
