@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import { cargarVariablesEntorno } from './shared/config/variables-entorno.js'
+import { cargarVariablesEntorno, configuracionIA } from './shared/config/variables-entorno.js'
 import { crearRegistrador } from './shared/logging/registrador.js'
 import { crearBaseDeDatos } from './shared/db/cliente-bd.js'
 import { RepositorioDrizzleDestinoSeguimiento } from './modules/followups/infrastructure/repositories/repositorio-drizzle-destino-seguimiento.js'
@@ -11,6 +11,8 @@ import { VerificadorEstadoComercialLocal } from './modules/followups/infrastruct
 import { EnviarSeguimientoProgramado } from './modules/followups/application/use-cases/enviar-seguimiento-programado.js'
 import { ProcesarSeguimientosPendientes } from './modules/followups/application/use-cases/procesar-seguimientos-pendientes.js'
 import { ProcesarMensajeAutorespuesta } from './modules/autorespuestas/application/use-cases/procesar-mensaje-autorespuesta.js'
+import { InterpretarMensajeLead } from './modules/autorespuestas/application/use-cases/interpretar-mensaje-lead.js'
+import { crearInterpreteIA } from './modules/autorespuestas/infrastructure/ia/crear-interprete-ia.js'
 import { RepositorioDrizzleGuionLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-guion-lead.js'
 import { RepositorioDrizzleLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-lead.js'
 import { EnviarMensajeSaliente } from './modules/whatsapp/application/use-cases/enviar-mensaje-saliente.js'
@@ -67,6 +69,11 @@ async function principal(): Promise<void> {
 
   const repositorioLead = new RepositorioDrizzleLead(baseDeDatos)
   const repositorioGuionLead = new RepositorioDrizzleGuionLead(baseDeDatos)
+  const configuracionIa = configuracionIA(entorno)
+  const interpreteIA = crearInterpreteIA({ configuracion: configuracionIa, registrador })
+  const interpretarLead = interpreteIA
+    ? new InterpretarMensajeLead(interpreteIA, configuracionIa.modo, registrador)
+    : undefined
   let procesadorAutorespuesta = undefined
   if (entorno.WHATSAPP_BOT_ACTIVO) {
     procesadorAutorespuesta = new ProcesarMensajeAutorespuesta(
@@ -76,6 +83,7 @@ async function principal(): Promise<void> {
       entorno.WHATSAPP_BOT_NUMEROS_PERMITIDOS,
       pausadorSeguimientos,
       registrador,
+      interpretarLead,
     )
   }
 
@@ -176,8 +184,8 @@ async function principal(): Promise<void> {
       dryRun: entorno.WHATSAPP_DRY_RUN,
       seguimientosActivos,
       botActivo: entorno.WHATSAPP_BOT_ACTIVO,
-      modoRespuestas: 'reglas',
-      modeloIA: null,
+      modoRespuestas: interpretarLead ? configuracionIa.modo : 'reglas',
+      modeloIA: interpretarLead ? configuracionIa.modelo : null,
     },
     'worker de seguimientos y eventos iniciado',
   )
