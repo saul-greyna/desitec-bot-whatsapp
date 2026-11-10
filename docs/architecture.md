@@ -121,19 +121,27 @@ El worker drena estos eventos en cada ciclo con `ProcesarEventosWebhookPendiente
 
 ## Interpretación asistida opcional (Gemini)
 
-`InterpretarMensajeLead` ejecuta primero el intérprete determinista. Solo si el
+`InterpretarMensajeLead` ejecuta primero el intérprete determinista y decide si
+consulta el puerto `InterpreteConversacionalIA` según `IA_MODO`: en `total`
+consulta todos los mensajes para reescribir el texto; en `asistido` solo si el
 mensaje queda ambiguo (`nombre_invalido`, `correo_invalido`, `correo_ambiguo`,
-`cantidad_invalida`, `producto_invalido`, `producto_referencia` o una corrección
-sin cambios) consulta el puerto `InterpreteConversacionalIA`. El adaptador
-`ProveedorGeminiInterpretacion` usa `@google/genai`, aplica timeout, un único
-reintento para `5xx`/red y un cortacircuitos en memoria.
+`producto_invalido`, `producto_referencia`, `producto_referencia_vacia`,
+`cantidad_invalida`, `ubicacion_invalida` o una corrección sin cambios); en
+`sombra` solo compara. El adaptador `ProveedorGeminiInterpretacion` usa
+`@google/genai`, `thinking_level: 'minimal'`, aplica timeout, un único reintento
+para `5xx`/red y un cortacircuitos en memoria.
 
 La respuesta se valida con Zod y se convierte al contrato
 `SugerenciasInterpretacion`; después se vuelve a ejecutar el motor determinista,
 que decide qué campos acepta. La IA nunca persiste ni envía: si el resultado
 asistido cambia el estado, pierde datos ya capturados, intenta completar el lead
-o no aporta mejoras, se conserva el resultado determinista. La composición vive en
-`servidor.ts`, `trabajador.ts` y `simulador.ts`; el detalle operativo está en
+o no aporta mejoras, se conserva el resultado determinista. La salida incluye
+`respuesta`, una sola frase de máximo 160 caracteres que reemplaza solo el cuerpo
+de **ese** mensaje. En `total` se usa en todos los mensajes si la acción final
+coincide con la determinista usada para redactarla; en `asistido`, solo como
+rescate cuando el resultado final sigue sin respuesta útil. Nunca cambia datos,
+paso, estado ni `listo_pipedrive` y no se guarda en el lead. La composición vive
+en `servidor.ts`, `trabajador.ts` y `simulador.ts`; el detalle operativo está en
 `docs/integracion-gemini.md`.
 
 ## Casos de uso
