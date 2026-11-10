@@ -81,8 +81,11 @@ Ver `.env.example`:
 - `GEMINI_API_KEY` — credencial de Google AI Studio; solo se exige con
   `IA_ACTIVA=true`. Si falta, se registra un aviso y el bot sigue determinista.
 - `IA_TIMEOUT_MS` — presupuesto total de la consulta (por defecto `4000` ms).
-- `IA_MODO` — `asistido` (aplica sugerencias validadas) o `sombra` (solo compara).
-- `IA_MAX_TOKENS_SALIDA` — límite de tokens de salida (por defecto `512`).
+- `IA_MODO` — `asistido` (aplica sugerencias validadas y, si el determinista no
+  puede responder, un texto de rescate), `total` (Gemini redacta todas las
+  respuestas en una frase, bajo las reglas deterministas) o `sombra` (solo
+  compara).
+- `IA_MAX_TOKENS_SALIDA` — límite de tokens de salida (por defecto `256`).
 - `API_INTERNAL_KEY` — clave compartida para `POST /api/mensajes` y
   `POST /api/seguimientos`. Si está vacía, los endpoints no se registran (404).
 - `WHATSAPP_ACCOUNTS` — JSON con las cuentas a sembrar (`codigo`, `nombreComercial`,
@@ -351,10 +354,12 @@ dispara el flujo de captura del módulo `autorespuestas`:
   normalizan (sin `+`/espacios y sin lada `52`/`521`), así que `4772905770`
   coincide con `+52 1 477 290 5770`. Para pruebas locales con una sola línea usa
   un `idNumeroTelefono` placeholder hasta conectar el webhook real de 360dialog.
-- Con `IA_ACTIVA=true` y `WHATSAPP_BOT_ACTIVO=true`, los mensajes que el motor
-  determinista no logra interpretar pueden recibir una segunda lectura de Gemini.
-  La IA solo propone; el lead, el estado y la respuesta se calculan y persisten
-  una única vez con las reglas existentes (ver «Motor de respuestas determinista»).
+- Con `IA_ACTIVA=true` y `WHATSAPP_BOT_ACTIVO=true`, Gemini puede interpretar
+  mensajes ambiguos y redactar respuestas breves. En `IA_MODO=total` reescribe
+  todas las respuestas en una sola frase de máximo 160 caracteres; en `asistido`
+  solo propone datos y redacta un texto de rescate cuando el determinista no
+  entiende. El lead y el estado se calculan y persisten una única vez con las
+  reglas existentes (ver «Motor de respuestas determinista»).
 
 ## Motor de respuestas determinista
 
@@ -382,11 +387,21 @@ datos, pero **nunca** sustituye estas reglas ni decide el estado del lead. Ver
   del worker.
 - La puntuación del catálogo es una **heurística interna de relevancia**, no una
   probabilidad. `confianzaCoincidencia` la traduce a `alta`/`media`/`baja`.
-- Con `IA_ACTIVA=true`, `InterpretarMensajeLead` consulta Gemini solo cuando el
-  determinista deja el mensaje ambiguo. Las sugerencias vuelven a validarse con las
-  mismas reglas; si no aportan una mejora segura (o intentan cambiar el estado), se
-  descartan. La IA no persiste ni envía mensajes: la escritura y la respuesta
-  siguen siendo únicas y salen del guion.
+- Con `IA_ACTIVA=true`, `InterpretarMensajeLead` decide según `IA_MODO`:
+  - `asistido`: consulta Gemini solo cuando el determinista deja el mensaje
+    ambiguo; si el resultado final sigue sin respuesta útil, usa un texto de
+    rescate.
+  - `total`: consulta Gemini en todos los mensajes y usa su reescritura de una
+    frase (máximo 160 caracteres) como cuerpo, siempre que la acción final coincida
+    con la determinista.
+  - `sombra`: consulta y compara, sin aplicar nada.
+
+  Las sugerencias vuelven a validarse con las mismas reglas; si no aportan una
+  mejora segura (o intentan cambiar el estado), se descartan. La IA no persiste ni
+  envía por su cuenta: la escritura sigue siendo única y el envío pasa por
+  `EnviarMensajeSaliente`. El guion sigue siendo la fuente de verdad y el respaldo
+  si Gemini falla; la respuesta redactada no se guarda como modo de la
+  conversación.
 
 No hay llamadas a otros proveedores ni alias de variables. Si un entorno antiguo
 conserva variables `GEMINI_*` distintas de las documentadas, se ignoran.
