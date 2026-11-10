@@ -210,6 +210,9 @@ async function principal(): Promise<void> {
       botActivo: entorno.WHATSAPP_BOT_ACTIVO,
       modoRespuestas: interpretarLead ? configuracionIa.modo : 'reglas',
       modeloIA: interpretarLead ? configuracionIa.modelo : null,
+      iaActiva: configuracionIa.activa,
+      iaModo: configuracionIa.modo,
+      iaClaveConfigurada: configuracionIa.claveApi !== null,
     },
     'simulador de conversaciones iniciado en localhost',
   )
