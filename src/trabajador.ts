@@ -186,6 +186,9 @@ async function principal(): Promise<void> {
       botActivo: entorno.WHATSAPP_BOT_ACTIVO,
       modoRespuestas: interpretarLead ? configuracionIa.modo : 'reglas',
       modeloIA: interpretarLead ? configuracionIa.modelo : null,
+      iaActiva: configuracionIa.activa,
+      iaModo: configuracionIa.modo,
+      iaClaveConfigurada: configuracionIa.claveApi !== null,
     },
     'worker de seguimientos y eventos iniciado',
   )
