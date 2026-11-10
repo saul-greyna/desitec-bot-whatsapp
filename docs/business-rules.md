@@ -122,7 +122,12 @@
 - El contenido de cada respuesta vive en `guion_flujo_lead` (editable sin
   desplegar). Si falta el texto de una clave, el procesamiento falla de forma
   controlada (se registra) y no rompe la recepción del webhook; la única excepción
-  es `productos_agregados`, que usa `producto_agregado` como respaldo.
+  es `productos_agregados`, que usa `producto_agregado` como respaldo. Con la IA
+  opcional activa, Gemini puede reescribir el texto: en `IA_MODO=total` redacta
+  todas las respuestas en una sola frase de máximo 160 caracteres; en `asistido`
+  solo aporta un texto de rescate cuando el determinista no entiende. El guion
+  sigue siendo la fuente de verdad y el respaldo si la IA falla; la respuesta
+  redactada no se guarda y no reemplaza el guion de los mensajes siguientes.
 - Datos capturados por lead: nombre, correo (formato válido), modelos, cantidad
   (entero > 0) y ciudad. Un dato inválido o un mensaje no-texto vuelve a pedir el
   paso actual sin avanzar.
