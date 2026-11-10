@@ -9,6 +9,7 @@ export type OpcionesRutasWebhookWhatsApp = {
   verificarWebhook: VerificarWebhookWhatsApp
   recibirEvento: RecibirEventoWhatsApp
   secretoApp: string
+  ruta?: string
 }
 
 export function rutasWebhookWhatsApp(opciones: OpcionesRutasWebhookWhatsApp): FastifyPluginAsync {
