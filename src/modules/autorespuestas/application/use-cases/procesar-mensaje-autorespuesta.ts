@@ -12,6 +12,7 @@ import type { PausadorSeguimientos } from '../../../whatsapp/application/ports/p
 import type { RegistradorApp } from '../../../../shared/logging/registrador.js'
 import { interpolarVariables } from '../../../../shared/texto/interpolar-variables.js'
 import { coincideNumeroWhatsApp } from '../../../../shared/security/validadores.js'
+import type { InterpretarMensajeLead } from './interpretar-mensaje-lead.js'
 
 export class ErrorGuionLeadNoEncontrado extends Error {
   constructor(clave: string) {
@@ -28,6 +29,7 @@ export class ProcesarMensajeAutorespuesta {
     private readonly numerosPermitidos: readonly string[] = [],
     private readonly pausador?: PausadorSeguimientos,
     private readonly registrador?: RegistradorApp,
+    private readonly interpretarLead?: InterpretarMensajeLead,
   ) {}
 
   async procesar(entrada: EntradaProcesarAutorespuesta): Promise<void> {
@@ -104,14 +106,35 @@ export class ProcesarMensajeAutorespuesta {
       return
     }
 
-    const { cambios, claveRespuesta, variables } = procesarMensajeLead({
-      lead,
-      texto: entrada.texto,
-      esPrimerMensaje,
-    })
+    const resultado = this.interpretarLead
+      ? await this.interpretarLead.ejecutar(
+          {
+            lead,
+            texto: entrada.texto,
+            esPrimerMensaje,
+          },
+          {
+            resolverRespuestaGuion: async (clave, variables) => {
+              const guion = await this.buscarGuion(clave)
+              if (!guion) {
+                return null
+              }
+              return interpolarVariables(guion.texto, variables)
+            },
+          },
+        )
+      : procesarMensajeLead({
+          lead,
+          texto: entrada.texto,
+          esPrimerMensaje,
+        })
 
-    await this.leads.actualizar(lead.id, cambios)
-    await this.responder(entrada, claveRespuesta, variables)
+    await this.leads.actualizar(lead.id, resultado.cambios)
+    const respuestaIA =
+      'respuestaIA' in resultado && typeof resultado.respuestaIA === 'string'
+        ? resultado.respuestaIA
+        : null
+    await this.responder(entrada, resultado.claveRespuesta, resultado.variables, respuestaIA)
   }
 
   private async derivarAHumano(
@@ -168,15 +191,34 @@ export class ProcesarMensajeAutorespuesta {
     entrada: EntradaProcesarAutorespuesta,
     clave: string,
     variables: Record<string, string> = {},
+    respuestaIA: string | null = null,
   ): Promise<void> {
     const guion = await this.buscarGuion(clave)
-    if (!guion) {
+    const redactada = respuestaIA?.trim()
+    const usarRedactada = redactada !== undefined && redactada.length > 0
+    if (!guion && !usarRedactada) {
       throw new ErrorGuionLeadNoEncontrado(clave)
+    }
+    const cuerpo = usarRedactada
+      ? redactada
+      : guion
+        ? interpolarVariables(guion.texto, variables)
+        : ''
+    if (usarRedactada) {
+      this.registrador?.info(
+        {
+          idConversacion: entrada.idConversacion,
+          codigoCuenta: entrada.codigoCuenta,
+          clave,
+          origen: 'ia',
+        },
+        'se usa una respuesta redactada por la IA',
+      )
     }
     await this.enviarMensaje.ejecutar({
       codigoCuenta: entrada.codigoCuenta,
       idWa: entrada.idWa,
-      cuerpo: interpolarVariables(guion.texto, variables),
+      cuerpo,
     })
   }
 }
