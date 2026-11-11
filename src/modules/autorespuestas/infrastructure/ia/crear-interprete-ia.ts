@@ -22,6 +22,12 @@ export function crearInterpreteIA({
   cliente,
 }: OpcionesCrearInterpreteIA): InterpreteConversacionalIA | null {
   if (!configuracion.activa) {
+    if (configuracion.modo === 'total') {
+      registrador.warn(
+        { proveedor: 'gemini', modo: configuracion.modo },
+        'IA_MODO=total con IA_ACTIVA=false; se usa el flujo determinista',
+      )
+    }
     return null
   }
   if (configuracion.proveedor !== 'gemini') {
