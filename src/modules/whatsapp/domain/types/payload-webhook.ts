@@ -22,6 +22,15 @@ export const esquemaEstadoMeta = z.looseObject({
   recipient_id: z.string().optional(),
 })
 
+export const esquemaEchoMeta = z.looseObject({
+  id: z.string(),
+  from: z.string(),
+  to: z.string(),
+  timestamp: z.string().optional(),
+  type: z.string(),
+  text: z.looseObject({ body: z.string() }).optional(),
+})
+
 export const esquemaMetadataMeta = z.looseObject({
   display_phone_number: z.string().optional(),
   phone_number_id: z.string(),
@@ -33,6 +42,7 @@ export const esquemaValorMeta = z.looseObject({
   contacts: z.array(esquemaContactoMeta).optional(),
   messages: z.array(esquemaMensajeMeta).optional(),
   statuses: z.array(esquemaEstadoMeta).optional(),
+  message_echoes: z.array(esquemaEchoMeta).optional(),
 })
 
 export const esquemaCambioMeta = z.looseObject({
@@ -53,4 +63,5 @@ export const esquemaPayloadWebhookMeta = z.looseObject({
 export type PayloadWebhookMeta = z.infer<typeof esquemaPayloadWebhookMeta>
 export type MensajeMeta = z.infer<typeof esquemaMensajeMeta>
 export type EstadoMeta = z.infer<typeof esquemaEstadoMeta>
+export type EchoMeta = z.infer<typeof esquemaEchoMeta>
 export type ValorMeta = z.infer<typeof esquemaValorMeta>
