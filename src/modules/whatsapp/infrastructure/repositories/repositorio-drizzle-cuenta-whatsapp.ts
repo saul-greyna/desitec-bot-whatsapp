@@ -52,6 +52,9 @@ function mapearCuenta(fila: FilaCuenta): CuentaWhatsApp {
     idNumeroTelefono: fila.idNumeroTelefono,
     telefonoVisible: fila.telefonoVisible,
     tokenAcceso: fila.tokenAcceso,
+    proveedor: fila.proveedor,
+    credencialRef: fila.credencialRef,
+    webhookSecretRef: fila.webhookSecretRef,
     estaActiva: fila.estaActiva,
   }
 }
