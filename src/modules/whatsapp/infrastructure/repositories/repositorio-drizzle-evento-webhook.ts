@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { eventosWebhook } from '../../../../shared/db/schema/index.js'
 import type { BaseDeDatos } from '../../../../shared/db/tipos.js'
 import type {
   EntradaRegistrarEventoWebhook,
+  EventoWebhookPendiente,
   RepositorioEventoWebhook,
   ResumenEventoWebhook,
 } from '../../domain/ports/repositorio-evento-webhook.js'
@@ -19,6 +20,7 @@ export class RepositorioDrizzleEventoWebhook implements RepositorioEventoWebhook
         claveEvento: entrada.claveEvento,
         tipoObjeto: entrada.tipoObjeto,
         cargaUtilOriginal: entrada.cargaUtilOriginal,
+        fuente: entrada.fuente ?? 'whatsapp',
         estado: 'recibido',
       })
       .onConflictDoNothing({ target: eventosWebhook.claveEvento })
@@ -58,5 +60,19 @@ export class RepositorioDrizzleEventoWebhook implements RepositorioEventoWebhook
       .update(eventosWebhook)
       .set({ estado, error, procesadoEn: new Date() })
       .where(eq(eventosWebhook.claveEvento, claveEvento))
+  }
+
+  async obtenerRecibidos(limite: number): Promise<EventoWebhookPendiente[]> {
+    const filas = await this.baseDeDatos
+      .select({
+        claveEvento: eventosWebhook.claveEvento,
+        fuente: eventosWebhook.fuente,
+        cargaUtilOriginal: eventosWebhook.cargaUtilOriginal,
+      })
+      .from(eventosWebhook)
+      .where(eq(eventosWebhook.estado, 'recibido'))
+      .orderBy(asc(eventosWebhook.recibidoEn))
+      .limit(limite)
+    return filas
   }
 }
