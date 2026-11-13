@@ -115,9 +115,13 @@ arriesgar el timeout de 360dialog, que es de ~5 s).
 6. Responde 200 `{ recibido: true }`.
 
 El worker drena estos eventos en cada ciclo con `ProcesarEventosWebhookPendientes`
-(`obtenerRecibidos` → `ProcesarPayloadWhatsApp`, el mismo normalizador que usa
-`RecibirEventoWhatsApp`): cuenta desconocida o carga no reconocible → `ignorado`;
-éxito → `procesado`; error → `fallido` (se reintenta en el siguiente ciclo).
+(`obtenerPendientesDeProcesar` → `ProcesarPayloadWhatsApp`, el mismo normalizador
+que usa `RecibirEventoWhatsApp`): cuenta desconocida o carga no reconocible →
+`ignorado`; éxito → `procesado`; error → `fallido` con `intentos` incrementado y
+`proximo_intento_en` calculado con backoff exponencial (60 s, 2 min, 4 min… hasta
+1 h). Tras 5 intentos el evento queda `fallido` definitivo
+(`proximo_intento_en = null`). Los eventos `fallido` con reintento vencido se
+vuelven a intentar en el siguiente ciclo.
 
 ## Interpretación asistida opcional (Gemini)
 
@@ -150,7 +154,7 @@ en `servidor.ts`, `trabajador.ts` y `simulador.ts`; el detalle operativo está e
 - `RecibirEventoWhatsApp` — valida HMAC y orquesta el procesamiento de un webhook de Meta.
 - `ProcesarPayloadWhatsApp` — normalizador compartido: mensajes entrantes, estados, ecos, pausa de seguimientos y bot.
 - `RecibirEvento360Dialog` — inbox de 360dialog: token por cuenta, idempotencia y persistencia (sin procesar).
-- `ProcesarEventosWebhookPendientes` — drena eventos `recibido` y los procesa (worker).
+- `ProcesarEventosWebhookPendientes` — drena eventos `recibido` y reintenta los `fallido` vencidos (worker).
 - `RegistrarMensajeSalienteHumano` — persiste ecos de Coexistence como salientes.
 - `ResolverCuentaWhatsApp` — cuenta por `phone_number_id`.
 - `RegistrarMensajeEntrante` — transacción contacto + conversación + mensaje.
@@ -166,21 +170,27 @@ en `servidor.ts`, `trabajador.ts` y `simulador.ts`; el detalle operativo está e
 Proceso separado del servidor HTTP (sin Fastify). En cada ciclo:
 
 1. `ProcesarEventosWebhookPendientes` drena hasta `LOTE_EVENTOS` (50) eventos
-   `recibido` (típicamente de 360dialog) y los procesa con `ProcesarPayloadWhatsApp`.
+   `recibido` (típicamente de 360dialog) y los `fallido` cuyo
+   `proximo_intento_en` ya venció, y los procesa con `ProcesarPayloadWhatsApp`.
    Este paso corre siempre, aunque los seguimientos estén desactivados.
 2. `ProcesarSeguimientosPendientes` (solo si `WHATSAPP_SEGUIMIENTOS_ACTIVOS`)
-   pide a `RepositorioSeguimientoProgramado` los seguimientos `pendiente` con
-   `programado_para <= ahora` (hasta el tamaño de lote configurado).
-3. Cada seguimiento se marca `en_proceso` y se envía con `EnviarSeguimientoProgramado`:
+   recupera primero los seguimientos colgados en `en_proceso` durante más de
+   10 minutos y luego reclama de forma atómica (un `UPDATE ... WHERE
+   estado='pendiente'`) los `pendiente` con `programado_para <= ahora` (hasta el
+   tamaño de lote configurado).
+3. Cada seguimiento reclamado se envía con `EnviarSeguimientoProgramado`:
    carga la regla activa, verifica `VerificadorEstadoComercial`, resuelve el
    destino (`RepositorioDestinoSeguimiento`: cuenta + contacto de la conversación)
    y envía con `ProveedorMensajes` (plantilla si `id_plantilla`, si no texto). Los
    `parametros` de la regla se interpolan con `interpolarVariables` (helper en
    `shared/texto`) usando nombre del contacto, `id_wa`, teléfono visible y nombre
    de la cuenta.
-4. Éxito → `enviado`; fallo de envío → `fallido`; regla inactiva/conversación
-   inexistente/estado comercial no vigente → `cancelado`. El saliente se persiste
-   vía `TransaccionMensajeEntrante` (`insertarSaliente` + `actualizarUltimoMensaje`).
+4. Éxito → `enviado`; fallo de envío → se incrementa `intentos` y, mientras no se
+   alcance el máximo (3), se reprograma como `pendiente` con backoff exponencial
+   desde 5 min; al agotar los intentos queda `fallido`.
+   Regla inactiva/conversación inexistente/estado comercial no vigente →
+   `cancelado`. El saliente se persiste vía `TransaccionMensajeEntrante`
+   (`insertarSaliente` + `actualizarUltimoMensaje`).
 5. El ciclo se repite cada `WHATSAPP_SEGUIMIENTOS_INTERVALO_MS`, sin solaparse, y
    se detiene ordenadamente con `SIGINT`/`SIGTERM` (espera el ciclo en curso y
    cierra el pool).
@@ -203,7 +213,8 @@ Definido con Drizzle en `shared/db/schema/`. Tablas:
 - `conversaciones` — una por cuenta+contacto (índice único compuesto).
 - `mensajes` — mensajes con `id_mensaje_meta` único (dedupe) y `carga_util` jsonb.
 - `eventos_webhook` — auditoría/idempotencia con `clave_evento` único, `fuente`
-  (`whatsapp`/`360dialog`), `estado` y `carga_util_original` jsonb (reintentos del worker).
+  (`whatsapp`/`360dialog`), `estado`, `intentos`, `proximo_intento_en` y
+  `carga_util_original` jsonb (reintentos del worker con backoff).
 - `plantillas_whatsapp` — plantillas aprobadas de Meta (`nombre_meta`, `idioma`, `componentes`).
 - `reglas_seguimiento` — reglas por cuenta (demora, plantilla o cuerpo,
   `parametros` jsonb con los valores de la plantilla, `activa`).
@@ -218,5 +229,6 @@ Definido con Drizzle en `shared/db/schema/`. Tablas:
   singular como respaldo.
 
 Las fechas usan `timestamptz`. Las migraciones se generan con `npm run db:generate`.
-El método `ProcesarSeguimientosPendientes` de los repositorios Drizzle filtra por
-`estado`+`programado_para` (índice) para no cargar toda la tabla.
+`RepositorioDrizzleSeguimientoProgramado.reclamarPendientes` filtra por
+`estado`+`programado_para` (índice) y hace un `UPDATE ... WHERE estado='pendiente'
+RETURNING` por fila, de modo que dos workers nunca reclaman el mismo seguimiento.

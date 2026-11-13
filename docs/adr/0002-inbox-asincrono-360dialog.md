@@ -28,8 +28,8 @@ sincronización usan `{ id, event, data: { metadata } }`).
   `cuentas_whatsapp.webhook_secret_ref` (variable de entorno). Cuenta
   desconocida, token ausente o incorrecto → 401.
 - **Idempotencia**: `clave_evento = SHA-256(cuerpo crudo)`; un duplicado responde
-  200 sin crear otro evento. Un evento `fallido` se reintenta en el siguiente
-  ciclo del worker.
+  200 sin crear otro evento. Un evento `fallido` se reintenta cuando vence su
+  `proximo_intento_en`, con backoff exponencial y un máximo de 5 intentos.
 - **Coexistence**: `smb_message_echoes` se registra como saliente humano
   (`insertarSalienteHumano`, dedupe por `id_mensaje_meta`) y pausa seguimientos
   con motivo `respuesta_asesor`; no dispara el bot. `smb_app_state_sync` y

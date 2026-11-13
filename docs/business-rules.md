@@ -27,7 +27,9 @@
 1. **Por evento**: `eventos_webhook.clave_evento` = SHA-256 del cuerpo crudo
    (único). Reenvíos idénticos se ignoran salvo que el evento previo quedara
    `fallido` o `recibido` (permite reintentos seguros; el worker reintenta los
-   `fallido` y drena los `recibido` de 360dialog).
+   `fallido` con `proximo_intento_en` vencido y drena los `recibido` de 360dialog).
+   Cada fallo incrementa `intentos`; tras 5 intentos el evento queda `fallido`
+   definitivo (`proximo_intento_en = null`).
 2. **Por mensaje**: `mensajes.id_mensaje_meta` único (`ON CONFLICT DO NOTHING`),
    de modo que un mismo `wamid` jamás se inserta dos veces aunque se reprocese.
 3. **Ecos de Coexistence**: un mismo `id` de `smb_message_echoes` se guarda una
@@ -55,7 +57,7 @@
 - `ProveedorMensajes` es un puerto: `EnrutadorProveedorMensajes` delega en
   `ProveedorMetaMensajes` o `Proveedor360DialogMensajes` según el proveedor de la
   cuenta. 360dialog usa `POST https://waba-v2.360dialog.io/messages` con header
-  `D360-API-KEY` y `recipient_type='individual'`; reintenta solo 429/5xx/timeout
+  `D360-API-KEY` y `recipient_type='individual'`; reintenta solo 429/5xx/timeout/red
   (nunca 400/401) con espera exponencial.
 - `WHATSAPP_DRY_RUN=true` por defecto: el envío se simula (id `dry-run-...`) sin
   llamar a Meta. Para envíos reales: `WHATSAPP_DRY_RUN=false` + token real.
@@ -87,10 +89,14 @@
   componentes de cuerpo (compatible con plantillas sin variables).
 - `POST /api/seguimientos` (interno, `x-api-key-interna`) programa los
   seguimientos de una conversación a partir de las reglas activas.
-- El worker (`npm run worker`) toma **solo** los `pendiente` con
-  `programado_para <= ahora`, los marca `en_proceso` y luego:
+- El worker (`npm run worker`) recupera los `en_proceso` colgados (más de
+  10 min), reclama de forma atómica **solo** los `pendiente` con
+  `programado_para <= ahora` y luego:
   - `enviado` si Meta acepta (guarda `id_mensaje_meta` y `enviado_en`),
-  - `fallido` si el envío falla (guarda `error`, **sin** persistir el saliente),
+  - `pendiente` con `intentos` incrementado si el envío falla y quedan intentos
+    (backoff exponencial desde 5 min, máximo 3 intentos; el saliente **no** se
+    persiste),
+  - `fallido` al agotar los intentos (guarda `error`),
   - `cancelado` si la regla dejó de estar activa, la conversación no existe o el
     estado comercial ya no permite continuar (guarda `motivo_cancelacion`).
 - Antes de enviar se **reverifica** la regla activa y el estado comercial

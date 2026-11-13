@@ -127,9 +127,9 @@ No se usa la firma HMAC de Meta en esta ruta.
 - El token se compara en tiempo constante (`timingSafeEqual`).
 - El evento se guarda con `fuente='360dialog'`, `estado='recibido'` y
   `carga_util_original`; el `clave_evento` es el SHA-256 del cuerpo crudo.
-- Un evento que el worker no puede procesar queda `fallido` y se reintenta en el
-  siguiente ciclo. Los que no aplican (sincronización/historial) quedan
-  `ignorado`.
+- Un evento que el worker no puede procesar queda `fallido` con `intentos` y
+  `proximo_intento_en`; se reintenta con backoff exponencial hasta 5 intentos.
+  Los que no aplican (sincronización/historial) quedan `ignorado`.
 
 ## 8. Envío de mensajes
 
@@ -138,8 +138,10 @@ No se usa la firma HMAC de Meta en esta ruta.
   `messaging_product: "whatsapp"`, `recipient_type: "individual"`.
 - Texto: `type: "text"`, `text: { body, preview_url }`.
 - Plantilla: `type: "template"`, `template: { name, language: { code }, components }`.
-- Reintentos: solo 429, 5xx y timeouts, con espera exponencial acotada; 400/401 no
-  se reintentan. Timeout por petición con `AbortController`.
+- Reintentos: solo 429, 5xx, timeouts y fallos de red, con espera exponencial
+  acotada; 400/401 no se reintentan. Timeout por petición con `AbortController`.
+  Un reintento tras un timeout puede duplicar el envío si 360dialog procesó la
+  primera petición.
 - Ventana de atención: con `WHATSAPP_VENTANA_ATENCION_ACTIVA=true` solo se envía si
   hubo un entrante en las últimas 24 h (`409 WINDOW_CLOSED`). Los seguimientos con
   plantilla son la vía fuera de ventana.

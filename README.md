@@ -144,7 +144,9 @@ Cuándo Meta llame al `GET`, el servidor responderá el `hub.challenge` solo si 
      disparan el bot).
    - `smb_app_state_sync` / `history` → `ignorado` (sin acciones comerciales).
 5. Duplicados (mismo cuerpo) devuelven 200 sin duplicar el evento; si el worker
-   falla, el evento queda `fallido` y se reintenta en el siguiente ciclo.
+   falla, el evento queda `fallido` con `intentos` incrementado y
+   `proximo_intento_en` (backoff exponencial hasta 5 intentos). Los fallos
+   definitivos dejan `proximo_intento_en` en `null`.
 
 Ver `docs/360dialog-setup.md` para la configuración completa inicial.
 
@@ -273,7 +275,7 @@ separado los envía cuando vencen. No se usan temporizadores en memoria.
 // request (header x-api-key-interna)
 { "idConversacion": "uuid" }
 // 201
-{ "programados": 1 }
+{ "programados": 1, "fallidos": 0 }
 ```
 
 El worker (`npm run worker`) hace polling cada `WHATSAPP_SEGUIMIENTOS_INTERVALO_MS`,
@@ -286,8 +288,10 @@ regla no tiene plantilla). Los `parametros` de la regla llenan los `{{1}}`,
 `{{2}}`, ... de la plantilla y admiten placeholders `{{nombre}}`, `{{id_wa}}`,
 `{{telefono}}` y `{{cuenta}}`, resueltos con los datos de la conversación. Los
 envíos con plantilla funcionan fuera de la ventana de 24 h; el mensaje saliente se
-persiste con `tipo` y `estado='enviado'`. Si el envío falla se marca `fallido` sin
-persistir el saliente. El worker cierra ordenadamente con `SIGINT`/`SIGTERM`.
+persiste con `tipo` y `estado='enviado'`. Si el envío falla y quedan intentos, el
+seguimiento vuelve a `pendiente` con backoff exponencial (máximo 3 intentos); al
+agotarlos queda `fallido`, siempre sin persistir el saliente. El worker cierra
+ordenadamente con `SIGINT`/`SIGTERM`.
 
 Con `WHATSAPP_PAUSAR_SEGUIMIENTOS_POR_RESPUESTA=true`, cada mensaje entrante
 **nuevo** (idempotente ante reintentos) cancela los seguimientos `pendiente` de
