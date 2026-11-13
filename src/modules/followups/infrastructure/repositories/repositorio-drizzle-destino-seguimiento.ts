@@ -16,6 +16,8 @@ export class RepositorioDrizzleDestinoSeguimiento implements RepositorioDestinoS
         idCuentaWhatsApp: cuentasWhatsApp.id,
         idNumeroTelefono: cuentasWhatsApp.idNumeroTelefono,
         tokenAcceso: cuentasWhatsApp.tokenAcceso,
+        proveedor: cuentasWhatsApp.proveedor,
+        credencialRef: cuentasWhatsApp.credencialRef,
         idWa: contactos.idWa,
         nombreContacto: contactos.nombrePerfil,
         nombreCuenta: cuentasWhatsApp.nombreComercial,
