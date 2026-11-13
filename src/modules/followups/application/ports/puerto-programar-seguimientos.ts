@@ -4,6 +4,7 @@ export type EntradaProgramarSeguimientos = {
 
 export type ResultadoProgramarSeguimientos = {
   programados: number
+  fallidos: number
 }
 
 export interface ProgramarSeguimientos {
