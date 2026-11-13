@@ -66,6 +66,7 @@ async function principal(): Promise<void> {
   const programarSeguimientos = new ProgramarSeguimientos(
     reglasSeguimiento,
     seguimientosProgramados,
+    registrador,
   )
 
   const claveInterna = entorno.API_INTERNAL_KEY
