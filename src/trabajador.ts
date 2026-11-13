@@ -105,7 +105,7 @@ async function principal(): Promise<void> {
     new RepositorioDrizzleReglaSeguimiento(baseDeDatos),
     new RepositorioDrizzlePlantilla(baseDeDatos),
     new RepositorioDrizzleDestinoSeguimiento(baseDeDatos),
-    new VerificadorEstadoComercialLocal(),
+    new VerificadorEstadoComercialLocal(baseDeDatos),
     proveedor,
     new ResolverCredencialCuentaEntorno(),
     transaccion,
