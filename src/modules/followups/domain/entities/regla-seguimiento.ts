@@ -6,5 +6,6 @@ export type ReglaSeguimiento = {
   demoraHoras: number
   idPlantilla: string | null
   cuerpo: string | null
+  parametros: string[]
   activa: boolean
 }
