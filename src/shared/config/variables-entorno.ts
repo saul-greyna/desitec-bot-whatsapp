@@ -21,88 +21,78 @@ const listaDeNumeros = z
       .filter((numero) => numero.length > 0),
   )
 
+const proveedorMensajeria = z.enum(['meta', '360dialog'])
+
 const esquemaConfiguracionCuenta = z.object({
   codigo: z.string().min(1),
   nombreComercial: z.string().min(1),
   idNumeroTelefono: z.string().min(1),
   telefonoVisible: z.string().min(1),
   tokenAcceso: cadenaNoVacia,
-  proveedor: z.enum(['meta', '360dialog']).default('360dialog'),
+  proveedor: proveedorMensajeria.optional(),
   credencialRef: cadenaNoVacia,
   webhookSecretRef: cadenaNoVacia,
   activa: z.boolean().default(true),
 })
 
-export type ConfiguracionCuenta = z.infer<typeof esquemaConfiguracionCuenta>
+export type ConfiguracionCuenta = Omit<
+  z.infer<typeof esquemaConfiguracionCuenta>,
+  'proveedor'
+> & {
+  proveedor: z.infer<typeof proveedorMensajeria>
+}
 
 const esquemaCuentas = z.array(esquemaConfiguracionCuenta).min(1)
 
-const esquemaEntorno = z
-  .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: z.coerce.number().int().positive().default(3000),
-    SIMULADOR_PORT: z.coerce.number().int().positive().default(3001),
-    LOG_LEVEL: z.string().default('info'),
-    DATABASE_URL: z.string().min(1),
-    PROVEEDOR_MENSAJERIA_DEFECTO: z.enum(['meta', '360dialog']).default('360dialog'),
-    D360_API_BASE_URL: z.string().url().default('https://waba-v2.360dialog.io'),
-    META_APP_SECRET: cadenaNoVacia,
-    META_VERIFY_TOKEN: cadenaNoVacia,
-    META_API_VERSION: z.string().default('v21.0'),
-    WHATSAPP_DRY_RUN: booleanoDeCadena.default(true),
-    WHATSAPP_VENTANA_ATENCION_ACTIVA: booleanoDeCadena.default(true),
-    WHATSAPP_SEGUIMIENTOS_ACTIVOS: booleanoDeCadena.default(false),
-    WHATSAPP_SEGUIMIENTOS_INTERVALO_MS: z.coerce.number().int().positive().default(30_000),
-    WHATSAPP_SEGUIMIENTOS_LOTE: z.coerce.number().int().positive().default(50),
-    WHATSAPP_PAUSAR_SEGUIMIENTOS_POR_RESPUESTA: booleanoDeCadena.default(false),
-    WHATSAPP_BOT_ACTIVO: booleanoDeCadena.default(false),
-    WHATSAPP_BOT_NUMEROS_PERMITIDOS: listaDeNumeros,
-    IA_ACTIVA: booleanoDeCadena.default(false),
-    IA_PROVEEDOR: z.enum(['gemini']).default('gemini'),
-    IA_MODELO: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
-    GEMINI_API_KEY: cadenaNoVacia,
-    IA_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(4_000),
-    IA_MODO: z.enum(['sombra', 'asistido', 'total']).default('asistido'),
-    IA_MAX_TOKENS_SALIDA: z.coerce.number().int().min(64).max(4_096).default(256),
-    API_INTERNAL_KEY: cadenaNoVacia,
-    WEBHOOK_BODY_LIMIT: z.coerce.number().int().positive().default(1_048_576),
-    WHATSAPP_ACCOUNTS: z
-      .string()
-      .default('[]')
-      .transform((valor, contexto) => {
-        try {
-          return esquemaCuentas.parse(JSON.parse(valor))
-        } catch {
-          contexto.addIssue({
-            code: 'custom',
-            message: 'WHATSAPP_ACCOUNTS debe ser un arreglo JSON no vacío de cuentas',
-          })
-          return z.NEVER
-        }
-      }),
-  })
-  .superRefine((entorno, contexto) => {
-    const usaMeta = entorno.WHATSAPP_ACCOUNTS.some((cuenta) => cuenta.proveedor === 'meta')
-    if (!usaMeta) {
-      return
-    }
-    if (!entorno.META_APP_SECRET) {
-      contexto.addIssue({
-        code: 'custom',
-        path: ['META_APP_SECRET'],
-        message: 'META_APP_SECRET es obligatorio cuando hay cuentas con proveedor meta',
-      })
-    }
-    if (!entorno.META_VERIFY_TOKEN) {
-      contexto.addIssue({
-        code: 'custom',
-        path: ['META_VERIFY_TOKEN'],
-        message: 'META_VERIFY_TOKEN es obligatorio cuando hay cuentas con proveedor meta',
-      })
-    }
-  })
+const esquemaEntorno = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  SIMULADOR_PORT: z.coerce.number().int().positive().default(3001),
+  LOG_LEVEL: z.string().default('info'),
+  DATABASE_URL: z.string().min(1),
+  PROVEEDOR_MENSAJERIA_DEFECTO: proveedorMensajeria.default('360dialog'),
+  D360_API_BASE_URL: z.string().url().default('https://waba-v2.360dialog.io'),
+  META_APP_SECRET: cadenaNoVacia,
+  META_VERIFY_TOKEN: cadenaNoVacia,
+  META_API_VERSION: z.string().default('v21.0'),
+  WHATSAPP_DRY_RUN: booleanoDeCadena.default(true),
+  WHATSAPP_VENTANA_ATENCION_ACTIVA: booleanoDeCadena.default(true),
+  WHATSAPP_SEGUIMIENTOS_ACTIVOS: booleanoDeCadena.default(false),
+  WHATSAPP_SEGUIMIENTOS_INTERVALO_MS: z.coerce.number().int().positive().default(30_000),
+  WHATSAPP_SEGUIMIENTOS_LOTE: z.coerce.number().int().positive().default(50),
+  WHATSAPP_PAUSAR_SEGUIMIENTOS_POR_RESPUESTA: booleanoDeCadena.default(false),
+  WHATSAPP_BOT_ACTIVO: booleanoDeCadena.default(false),
+  WHATSAPP_BOT_NUMEROS_PERMITIDOS: listaDeNumeros,
+  IA_ACTIVA: booleanoDeCadena.default(false),
+  IA_PROVEEDOR: z.enum(['gemini']).default('gemini'),
+  IA_MODELO: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+  GEMINI_API_KEY: cadenaNoVacia,
+  IA_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(4_000),
+  IA_MODO: z.enum(['sombra', 'asistido', 'total']).default('asistido'),
+  IA_MAX_TOKENS_SALIDA: z.coerce.number().int().min(64).max(4_096).default(256),
+  API_INTERNAL_KEY: cadenaNoVacia,
+  WEBHOOK_BODY_LIMIT: z.coerce.number().int().positive().default(1_048_576),
+  WHATSAPP_ACCOUNTS: z
+    .string()
+    .default('[]')
+    .transform((valor, contexto) => {
+      try {
+        return esquemaCuentas.parse(JSON.parse(valor))
+      } catch {
+        contexto.addIssue({
+          code: 'custom',
+          message: 'WHATSAPP_ACCOUNTS debe ser un arreglo JSON no vacío de cuentas',
+        })
+        return z.NEVER
+      }
+    }),
+})
 
-export type VariablesEntorno = z.infer<typeof esquemaEntorno>
+type EntornoParseado = z.infer<typeof esquemaEntorno>
+
+export type VariablesEntorno = Omit<EntornoParseado, 'WHATSAPP_ACCOUNTS'> & {
+  WHATSAPP_ACCOUNTS: ConfiguracionCuenta[]
+}
 
 export type ConfiguracionIA = {
   activa: boolean
@@ -137,5 +127,23 @@ export function cargarVariablesEntorno(fuente: NodeJS.ProcessEnv = process.env):
       `Configuración de entorno inválida: ${JSON.stringify(resultado.error.flatten().fieldErrors)}`,
     )
   }
-  return resultado.data
+
+  const cuentas: ConfiguracionCuenta[] = resultado.data.WHATSAPP_ACCOUNTS.map((cuenta) => ({
+    ...cuenta,
+    proveedor: cuenta.proveedor ?? resultado.data.PROVEEDOR_MENSAJERIA_DEFECTO,
+  }))
+
+  const usaMeta = cuentas.some((cuenta) => cuenta.proveedor === 'meta')
+  if (usaMeta && !resultado.data.META_APP_SECRET) {
+    throw new Error(
+      'Configuración de entorno inválida: META_APP_SECRET es obligatorio cuando hay cuentas con proveedor meta',
+    )
+  }
+  if (usaMeta && !resultado.data.META_VERIFY_TOKEN) {
+    throw new Error(
+      'Configuración de entorno inválida: META_VERIFY_TOKEN es obligatorio cuando hay cuentas con proveedor meta',
+    )
+  }
+
+  return { ...resultado.data, WHATSAPP_ACCOUNTS: cuentas }
 }
