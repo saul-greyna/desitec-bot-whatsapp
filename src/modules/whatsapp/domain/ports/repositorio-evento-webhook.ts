@@ -4,11 +4,18 @@ export type EntradaRegistrarEventoWebhook = {
   claveEvento: string
   tipoObjeto: string | null
   cargaUtilOriginal: unknown
+  fuente?: string
 }
 
 export type ResumenEventoWebhook = {
   id: string
   estado: EstadoEventoWebhook
+}
+
+export type EventoWebhookPendiente = {
+  claveEvento: string
+  fuente: string
+  cargaUtilOriginal: unknown
 }
 
 export interface RepositorioEventoWebhook {
@@ -21,4 +28,5 @@ export interface RepositorioEventoWebhook {
     estado: EstadoEventoWebhook,
     error: string | null,
   ): Promise<void>
+  obtenerRecibidos(limite: number): Promise<EventoWebhookPendiente[]>
 }
