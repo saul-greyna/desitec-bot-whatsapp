@@ -3,6 +3,7 @@ export type EntradaProcesarAutorespuesta = {
   codigoCuenta: string
   idWa: string
   texto: string | null
+  idMensajeMeta?: string
 }
 
 export interface ProcesadorAutorespuesta {
