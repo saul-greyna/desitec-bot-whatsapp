@@ -78,7 +78,7 @@ export class ProveedorMetaMensajes implements ProveedorMensajes {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Bearer ${entrada.tokenAcceso}`,
+          authorization: `Bearer ${entrada.credencial}`,
         },
         body: JSON.stringify(cuerpo),
         signal: controlador.signal,
