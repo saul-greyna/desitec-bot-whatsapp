@@ -93,6 +93,8 @@ export type EventoAlmacenado = {
   tipoObjeto: string | null
   estado: 'recibido' | 'procesado' | 'ignorado' | 'fallido'
   error: string | null
+  intentos: number
+  proximoIntentoEn: Date | null
   cargaUtilOriginal: unknown
 }
 
@@ -494,20 +496,32 @@ export class RepositorioSeguimientoProgramadoEnMemoria implements RepositorioSeg
     return seguimiento
   }
 
-  async obtenerPendientesParaProcesar(limite: number): Promise<SeguimientoProgramado[]> {
-    const ahora = Date.now()
-    return this.almacen.seguimientosProgramados
+  async reclamarPendientes(
+    limite: number,
+    ahora: Date = new Date(),
+  ): Promise<SeguimientoProgramado[]> {
+    const pendientes = this.almacen.seguimientosProgramados
       .filter(
         (seguimiento) =>
-          seguimiento.estado === 'pendiente' && seguimiento.programadoPara.getTime() <= ahora,
+          seguimiento.estado === 'pendiente' &&
+          seguimiento.programadoPara.getTime() <= ahora.getTime(),
       )
       .slice(0, limite)
+    for (const seguimiento of pendientes) {
+      seguimiento.estado = 'en_proceso'
+    }
+    return pendientes
   }
 
-  async marcarEnProceso(id: string, enProceso: boolean): Promise<void> {
-    this.cambiar(id, (seguimiento) => {
-      seguimiento.estado = enProceso ? 'en_proceso' : 'pendiente'
-    })
+  async recuperarEnProceso(antesDe: Date): Promise<number> {
+    let recuperados = 0
+    for (const seguimiento of this.almacen.seguimientosProgramados) {
+      if (seguimiento.estado === 'en_proceso' && seguimiento.programadoPara < antesDe) {
+        seguimiento.estado = 'pendiente'
+        recuperados++
+      }
+    }
+    return recuperados
   }
 
   async marcarEnviado(id: string, idMensajeMeta: string, enviadoEn: Date): Promise<void> {
@@ -522,6 +536,20 @@ export class RepositorioSeguimientoProgramadoEnMemoria implements RepositorioSeg
     this.cambiar(id, (seguimiento) => {
       seguimiento.estado = 'fallido'
       seguimiento.error = error
+      seguimiento.intentos += 1
+    })
+  }
+
+  async reprogramarParaReintento(
+    id: string,
+    error: string,
+    programadoPara: Date,
+  ): Promise<void> {
+    this.cambiar(id, (seguimiento) => {
+      seguimiento.estado = 'pendiente'
+      seguimiento.error = error
+      seguimiento.intentos += 1
+      seguimiento.programadoPara = programadoPara
     })
   }
 
@@ -584,22 +612,34 @@ export class RepositorioEventoWebhookEnMemoria implements RepositorioEventoWebho
       tipoObjeto: entrada.tipoObjeto,
       estado: 'recibido',
       error: null,
+      intentos: 0,
+      proximoIntentoEn: null,
       cargaUtilOriginal: entrada.cargaUtilOriginal,
     }
     this.almacen.eventos.push(evento)
     return { insertado: true, id: evento.id }
   }
 
-  async obtenerRecibidos(
+  async obtenerPendientesDeProcesar(
     limite: number,
-  ): Promise<{ claveEvento: string; fuente: string; cargaUtilOriginal: unknown }[]> {
+    ahora: Date = new Date(),
+  ): Promise<
+    { claveEvento: string; fuente: string; cargaUtilOriginal: unknown; intentos: number }[]
+  > {
     return this.almacen.eventos
-      .filter((evento) => evento.estado === 'recibido')
+      .filter(
+        (evento) =>
+          evento.estado === 'recibido' ||
+          (evento.estado === 'fallido' &&
+            evento.proximoIntentoEn !== null &&
+            evento.proximoIntentoEn.getTime() <= ahora.getTime()),
+      )
       .slice(0, limite)
       .map((evento) => ({
         claveEvento: evento.claveEvento,
         fuente: evento.fuente,
         cargaUtilOriginal: evento.cargaUtilOriginal,
+        intentos: evento.intentos,
       }))
   }
 
@@ -619,6 +659,21 @@ export class RepositorioEventoWebhookEnMemoria implements RepositorioEventoWebho
     if (evento) {
       evento.estado = estado
       evento.error = error
+      evento.proximoIntentoEn = null
+    }
+  }
+
+  async registrarFallo(
+    claveEvento: string,
+    error: string,
+    proximoIntentoEn: Date | null,
+  ): Promise<void> {
+    const evento = this.almacen.eventos.find((item) => item.claveEvento === claveEvento)
+    if (evento) {
+      evento.estado = 'fallido'
+      evento.error = error
+      evento.intentos += 1
+      evento.proximoIntentoEn = proximoIntentoEn
     }
   }
 }
@@ -711,7 +766,10 @@ function clonarAlmacen(almacen: AlmacenEnMemoria): InstantaneaAlmacen {
       ...mensaje,
       creadoEn: new Date(mensaje.creadoEn),
     })),
-    eventos: almacen.eventos.map((evento) => ({ ...evento })),
+    eventos: almacen.eventos.map((evento) => ({
+      ...evento,
+      proximoIntentoEn: evento.proximoIntentoEn ? new Date(evento.proximoIntentoEn) : null,
+    })),
   }
 }
 
@@ -725,7 +783,10 @@ function restaurarAlmacen(almacen: AlmacenEnMemoria, instantanea: InstantaneaAlm
     ...mensaje,
     creadoEn: new Date(mensaje.creadoEn),
   }))
-  almacen.eventos = instantanea.eventos.map((evento) => ({ ...evento }))
+  almacen.eventos = instantanea.eventos.map((evento) => ({
+    ...evento,
+    proximoIntentoEn: evento.proximoIntentoEn ? new Date(evento.proximoIntentoEn) : null,
+  }))
 }
 
 export type DependenciasAppPruebaWebhook = {
