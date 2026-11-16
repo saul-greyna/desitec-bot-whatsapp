@@ -1,7 +1,7 @@
-import { timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import type { FastifyPluginAsync } from 'fastify'
 import { ErrorDeValidacion, ErrorNoAutorizado } from '../../../../shared/errors/error-de-app.js'
+import { claveInternaValida } from '../../../../shared/security/clave-interna.js'
 import type { ProgramarSeguimientos } from '../../application/use-cases/programar-seguimientos.js'
 
 const esquemaProgramar = z.object({
@@ -18,7 +18,7 @@ export function rutasSeguimientos(opciones: OpcionesRutasSeguimientos): FastifyP
     aplicacion.post('/api/seguimientos', async (solicitud, respuesta) => {
       const cabecera = solicitud.headers['x-api-key-interna']
       const clave = typeof cabecera === 'string' ? cabecera : undefined
-      if (!claveValida(clave, opciones.claveInterna)) {
+      if (!claveInternaValida(clave, opciones.claveInterna)) {
         throw new ErrorNoAutorizado()
       }
 
@@ -31,19 +31,8 @@ export function rutasSeguimientos(opciones: OpcionesRutasSeguimientos): FastifyP
 
       return respuesta.status(201).send({
         programados: resultado.programados,
+        fallidos: resultado.fallidos,
       })
     })
   }
-}
-
-function claveValida(recibida: string | undefined, esperada: string): boolean {
-  if (!recibida) {
-    return false
-  }
-  const a = Buffer.from(recibida)
-  const b = Buffer.from(esperada)
-  if (a.length !== b.length) {
-    return false
-  }
-  return timingSafeEqual(a, b)
 }

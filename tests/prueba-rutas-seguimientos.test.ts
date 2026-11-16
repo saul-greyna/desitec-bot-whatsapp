@@ -35,7 +35,7 @@ describe('POST /api/seguimientos', () => {
     })
 
     expect(respuesta.statusCode).toBe(201)
-    expect(respuesta.json()).toEqual({ programados: 1 })
+    expect(respuesta.json()).toEqual({ programados: 1, fallidos: 0 })
     expect(almacen.seguimientosProgramados).toHaveLength(1)
     expect(almacen.seguimientosProgramados[0]).toMatchObject({
       idConversacion: '11111111-1111-4111-8111-111111111111',
