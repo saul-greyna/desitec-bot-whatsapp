@@ -35,10 +35,7 @@ const esquemaConfiguracionCuenta = z.object({
   activa: z.boolean().default(true),
 })
 
-export type ConfiguracionCuenta = Omit<
-  z.infer<typeof esquemaConfiguracionCuenta>,
-  'proveedor'
-> & {
+export type ConfiguracionCuenta = Omit<z.infer<typeof esquemaConfiguracionCuenta>, 'proveedor'> & {
   proveedor: z.infer<typeof proveedorMensajeria>
 }
 
