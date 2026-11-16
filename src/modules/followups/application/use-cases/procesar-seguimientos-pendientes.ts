@@ -40,9 +40,7 @@ export class ProcesarSeguimientosPendientes {
     const recuperarDespuesDeMs =
       opciones.recuperarEnProcesoDespuesDeMs ?? RECUPERAR_EN_PROCESO_DESPUES_MS
 
-    await this.seguimientos.recuperarEnProceso(
-      new Date(ahora.getTime() - recuperarDespuesDeMs),
-    )
+    await this.seguimientos.recuperarEnProceso(new Date(ahora.getTime() - recuperarDespuesDeMs))
     const pendientes = await this.seguimientos.reclamarPendientes(limite, ahora)
 
     let enviados = 0

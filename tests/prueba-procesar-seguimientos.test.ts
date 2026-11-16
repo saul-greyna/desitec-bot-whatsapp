@@ -6,6 +6,7 @@ import {
   RepositorioPlantillaEnMemoria,
   RepositorioReglaSeguimientoEnMemoria,
   RepositorioSeguimientoProgramadoEnMemoria,
+  ResolverCredencialCuentaFalso,
   TransaccionMensajeEntranteEnMemoria,
   VerificadorEstadoComercialFalso,
 } from './helpers/en-memoria.js'
@@ -52,6 +53,8 @@ function destino(): DestinoSeguimiento {
     idCuentaWhatsApp: 'cuenta-1',
     idNumeroTelefono: '111111111111111',
     tokenAcceso: 'token-1',
+    proveedor: 'meta',
+    credencialRef: null,
     idWa: '5215512345678',
     nombreContacto: 'Cliente',
     nombreCuenta: 'Linea Comercial',
@@ -93,6 +96,7 @@ function crearProcesador(opciones: {
     new RepositorioDestinoSeguimientoEnMemoria(opciones.destinos ?? {}),
     new VerificadorEstadoComercialFalso(opciones.noSeguibles ?? []),
     opciones.proveedor,
+    new ResolverCredencialCuentaFalso(),
     transaccion,
   )
   return new ProcesarSeguimientosPendientes(
@@ -255,12 +259,43 @@ describe('ProcesarSeguimientosPendientes', () => {
       proveedor,
     })
 
-    const resultado = await procesar.ejecutar()
+    const resultado = await procesar.ejecutar({ maximoIntentos: 1 })
 
     expect(resultado).toEqual({ procesados: 1, enviados: 0, fallidos: 1, cancelados: 0 })
     expect(almacen.seguimientosProgramados[0]).toMatchObject({
       estado: 'fallido',
       error: 'Meta caido',
+      intentos: 1,
+    })
+  })
+
+  it('reprograma el seguimiento cuando el envio falla y quedan intentos', async () => {
+    const ahora = new Date('2026-01-01T00:00:00.000Z')
+    const almacen = new AlmacenEnMemoria()
+    almacen.reglasSeguimiento = [regla()]
+    almacen.seguimientosProgramados = [
+      seguimientoPendiente({ programadoPara: new Date(ahora.getTime() - 60_000) }),
+    ]
+    const proveedor = new ProveedorMensajesFalso({ error: new Error('Meta caido') })
+    const procesar = crearProcesador({
+      almacen,
+      reglas: almacen.reglasSeguimiento,
+      destinos: { [CONVERSACION]: destino() },
+      proveedor,
+    })
+
+    const resultado = await procesar.ejecutar({
+      ahora,
+      maximoIntentos: 3,
+      esperaBaseReintentoMs: 60_000,
+    })
+
+    expect(resultado).toEqual({ procesados: 1, enviados: 0, fallidos: 1, cancelados: 0 })
+    expect(almacen.seguimientosProgramados[0]).toMatchObject({
+      estado: 'pendiente',
+      error: 'Meta caido',
+      intentos: 1,
+      programadoPara: new Date(ahora.getTime() + 60_000),
     })
   })
 })
