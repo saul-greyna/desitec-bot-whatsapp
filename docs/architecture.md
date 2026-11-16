@@ -176,7 +176,7 @@ Proceso separado del servidor HTTP (sin Fastify). En cada ciclo:
 2. `ProcesarSeguimientosPendientes` (solo si `WHATSAPP_SEGUIMIENTOS_ACTIVOS`)
    recupera primero los seguimientos colgados en `en_proceso` durante más de
    10 minutos y luego reclama de forma atómica (un `UPDATE ... WHERE
-   estado='pendiente'`) los `pendiente` con `programado_para <= ahora` (hasta el
+estado='pendiente'`) los `pendiente` con `programado_para <= ahora` (hasta el
    tamaño de lote configurado).
 3. Cada seguimiento reclamado se envía con `EnviarSeguimientoProgramado`:
    carga la regla activa, verifica `VerificadorEstadoComercial`, resuelve el
