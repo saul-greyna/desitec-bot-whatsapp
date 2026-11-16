@@ -44,7 +44,20 @@ export class Proveedor360DialogMensajes implements ProveedorMensajes {
 
     let intento = 0
     for (;;) {
-      const respuesta = await this.enviarUnaVez(url, entrada.credencial, cuerpo)
+      let respuesta: Response
+      try {
+        respuesta = await this.enviarUnaVez(url, entrada.credencial, cuerpo)
+      } catch (error) {
+        // Los timeouts y fallos de red se reintentan con el mismo backoff que
+        // los 429/5xx. Un reintento tras un timeout podría duplicar el envío si
+        // 360dialog llegó a procesar la primera petición.
+        if (intento < reintentos) {
+          intento += 1
+          await esperar(this.esperaBase() * 2 ** (intento - 1))
+          continue
+        }
+        throw error
+      }
 
       if (respuesta.ok) {
         const parseado = esquemaRespuestaEnvio360.safeParse(await leerJson(respuesta))

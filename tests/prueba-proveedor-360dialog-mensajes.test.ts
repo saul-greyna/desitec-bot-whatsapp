@@ -165,10 +165,25 @@ describe('Proveedor360DialogMensajes', () => {
   it('lanza error de envio cuando la peticion se aborta por tiempo de espera', async () => {
     const abortado = new Error('The operation was aborted')
     abortado.name = 'AbortError'
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortado))
+    const fetchFalso = vi.fn().mockRejectedValue(abortado)
+    vi.stubGlobal('fetch', fetchFalso)
 
     await expect(crearProveedor().enviar(entradaTexto)).rejects.toMatchObject({
       codigo: 'MESSAGE_SEND_FAILED',
     })
+    expect(fetchFalso).toHaveBeenCalledTimes(3)
+  })
+
+  it('se recupera cuando un fallo de red va seguido de una respuesta 200', async () => {
+    const fetchFalso = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(respuestaJson({ messages: [{ id: 'wamid.360.4' }] }))
+    vi.stubGlobal('fetch', fetchFalso)
+
+    const resultado = await crearProveedor().enviar(entradaTexto)
+
+    expect(resultado.idMensajeMeta).toBe('wamid.360.4')
+    expect(fetchFalso).toHaveBeenCalledTimes(2)
   })
 })
