@@ -540,11 +540,7 @@ export class RepositorioSeguimientoProgramadoEnMemoria implements RepositorioSeg
     })
   }
 
-  async reprogramarParaReintento(
-    id: string,
-    error: string,
-    programadoPara: Date,
-  ): Promise<void> {
+  async reprogramarParaReintento(id: string, error: string, programadoPara: Date): Promise<void> {
     this.cambiar(id, (seguimiento) => {
       seguimiento.estado = 'pendiente'
       seguimiento.error = error
