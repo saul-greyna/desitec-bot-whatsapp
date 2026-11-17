@@ -16,6 +16,7 @@ export type EventoWebhookPendiente = {
   claveEvento: string
   fuente: string
   cargaUtilOriginal: unknown
+  intentos: number
 }
 
 export interface RepositorioEventoWebhook {
@@ -28,5 +29,10 @@ export interface RepositorioEventoWebhook {
     estado: EstadoEventoWebhook,
     error: string | null,
   ): Promise<void>
-  obtenerRecibidos(limite: number): Promise<EventoWebhookPendiente[]>
+  /**
+   * Registra un fallo e incrementa el contador de intentos. Un
+   * `proximoIntentoEn` nulo marca el fallo como definitivo y deja de reintentarse.
+   */
+  registrarFallo(claveEvento: string, error: string, proximoIntentoEn: Date | null): Promise<void>
+  obtenerPendientesDeProcesar(limite: number, ahora?: Date): Promise<EventoWebhookPendiente[]>
 }
