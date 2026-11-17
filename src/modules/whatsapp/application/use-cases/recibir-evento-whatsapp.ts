@@ -6,6 +6,7 @@ import type { PausadorSeguimientos } from '../ports/pausador-seguimientos.js'
 import type { ProcesadorAutorespuesta } from '../ports/procesador-autorespuesta.js'
 import type { EstadoEventoWebhook } from '../../domain/types/estado-evento-webhook.js'
 import type { PayloadWebhookMeta } from '../../domain/types/payload-webhook.js'
+import { calcularProximoIntento } from '../../domain/types/reintentos-evento-webhook.js'
 import { ProcesarPayloadWhatsApp } from './procesar-payload-whatsapp.js'
 import type { RegistrarMensajeEntrante } from './registrar-mensaje-entrante.js'
 import type { RegistrarMensajeSalienteHumano } from './registrar-mensaje-saliente-humano.js'
@@ -65,7 +66,13 @@ export class RecibirEventoWhatsApp {
       const estado = await this.procesar(entrada.payload)
       await this.eventos.marcarEstado(claveEvento, estado, null)
     } catch (error) {
-      await this.eventos.marcarEstado(claveEvento, 'fallido', mensajeError(error))
+      // El evento queda registrado con el primer reintento programado para que el
+      // worker lo reprocese aunque Meta no vuelva a entregarlo.
+      await this.eventos.registrarFallo(
+        claveEvento,
+        mensajeError(error),
+        calcularProximoIntento(1, new Date()),
+      )
       throw error
     }
   }
