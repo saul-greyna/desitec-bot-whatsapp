@@ -282,4 +282,33 @@ describe('Repositorios Drizzle contra PostgreSQL real', () => {
     const procesado = await repositorio.buscarPorClaveEvento('clave-integrador-1')
     expect(procesado?.estado).toBe('procesado')
   })
+
+  it('evento de webhook: reintenta fallos vencidos y descarta los definitivos', async () => {
+    const repositorio = new RepositorioDrizzleEventoWebhook(baseDeDatos)
+    await repositorio.intentarRegistrar({
+      claveEvento: 'clave-reintento-1',
+      tipoObjeto: 'whatsapp_business_account',
+      cargaUtilOriginal: { object: 'whatsapp_business_account' },
+    })
+    const ahora = new Date()
+    const proximoIntentoEn = new Date(ahora.getTime() + 60_000)
+    await repositorio.registrarFallo('clave-reintento-1', 'boom', proximoIntentoEn)
+
+    expect(await repositorio.obtenerPendientesDeProcesar(10, ahora)).toHaveLength(0)
+
+    const vencidos = await repositorio.obtenerPendientesDeProcesar(
+      10,
+      new Date(proximoIntentoEn.getTime() + 1),
+    )
+    const reintento = vencidos.find((evento) => evento.claveEvento === 'clave-reintento-1')
+    expect(reintento?.intentos).toBe(1)
+
+    await repositorio.registrarFallo('clave-reintento-1', 'boom definitivo', null)
+    expect(
+      await repositorio.obtenerPendientesDeProcesar(
+        10,
+        new Date(proximoIntentoEn.getTime() + 3_600_000),
+      ),
+    ).toHaveLength(0)
+  })
 })

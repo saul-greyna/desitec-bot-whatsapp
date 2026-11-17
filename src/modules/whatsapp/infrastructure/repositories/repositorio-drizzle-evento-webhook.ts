@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, lte, or, sql } from 'drizzle-orm'
 import { eventosWebhook } from '../../../../shared/db/schema/index.js'
 import type { BaseDeDatos } from '../../../../shared/db/tipos.js'
 import type {
@@ -58,19 +58,49 @@ export class RepositorioDrizzleEventoWebhook implements RepositorioEventoWebhook
   ): Promise<void> {
     await this.baseDeDatos
       .update(eventosWebhook)
-      .set({ estado, error, procesadoEn: new Date() })
+      .set({ estado, error, proximoIntentoEn: null, procesadoEn: new Date() })
       .where(eq(eventosWebhook.claveEvento, claveEvento))
   }
 
-  async obtenerRecibidos(limite: number): Promise<EventoWebhookPendiente[]> {
+  async registrarFallo(
+    claveEvento: string,
+    error: string,
+    proximoIntentoEn: Date | null,
+  ): Promise<void> {
+    await this.baseDeDatos
+      .update(eventosWebhook)
+      .set({
+        estado: 'fallido',
+        error,
+        intentos: sql`${eventosWebhook.intentos} + 1`,
+        proximoIntentoEn,
+        procesadoEn: proximoIntentoEn === null ? new Date() : null,
+      })
+      .where(eq(eventosWebhook.claveEvento, claveEvento))
+  }
+
+  async obtenerPendientesDeProcesar(
+    limite: number,
+    ahora: Date = new Date(),
+  ): Promise<EventoWebhookPendiente[]> {
     const filas = await this.baseDeDatos
       .select({
         claveEvento: eventosWebhook.claveEvento,
         fuente: eventosWebhook.fuente,
         cargaUtilOriginal: eventosWebhook.cargaUtilOriginal,
+        intentos: eventosWebhook.intentos,
       })
       .from(eventosWebhook)
-      .where(eq(eventosWebhook.estado, 'recibido'))
+      .where(
+        or(
+          eq(eventosWebhook.estado, 'recibido'),
+          and(
+            eq(eventosWebhook.estado, 'fallido'),
+            isNotNull(eventosWebhook.proximoIntentoEn),
+            lte(eventosWebhook.proximoIntentoEn, ahora),
+          ),
+        ),
+      )
       .orderBy(asc(eventosWebhook.recibidoEn))
       .limit(limite)
     return filas
