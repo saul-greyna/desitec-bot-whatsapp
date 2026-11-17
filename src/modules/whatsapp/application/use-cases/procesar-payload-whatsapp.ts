@@ -25,7 +25,6 @@ type ResultadoProcesarValor = {
   huboEntrante: boolean
   huboEstado: boolean
   huboEcho: boolean
-  cuentaNoResuelta: boolean
 }
 
 export class ProcesarPayloadWhatsApp {
@@ -43,7 +42,6 @@ export class ProcesarPayloadWhatsApp {
     let huboEntrante = false
     let huboEstado = false
     let huboEcho = false
-    let cuentaNoResuelta = false
 
     for (const entrada of payload.entry) {
       for (const cambio of entrada.changes) {
@@ -56,7 +54,6 @@ export class ProcesarPayloadWhatsApp {
         huboEntrante = huboEntrante || resultado.huboEntrante
         huboEstado = huboEstado || resultado.huboEstado
         huboEcho = huboEcho || resultado.huboEcho
-        cuentaNoResuelta = cuentaNoResuelta || resultado.cuentaNoResuelta
       }
     }
 
@@ -75,7 +72,7 @@ export class ProcesarPayloadWhatsApp {
         { idNumeroTelefono: enmascararTelefono(valor.metadata.phone_number_id) },
         'webhook recibido para una cuenta de whatsapp desconocida o inactiva',
       )
-      return { huboEntrante: false, huboEstado: false, huboEcho: false, cuentaNoResuelta: true }
+      return { huboEntrante: false, huboEstado: false, huboEcho: false }
     }
 
     const huboEstado = await this.procesarEstados(valor)
@@ -131,7 +128,7 @@ export class ProcesarPayloadWhatsApp {
 
     const huboEcho = await this.procesarEchoes(valor, cuenta.id, cuenta.codigo, recibidoEn)
 
-    return { huboEntrante, huboEstado, huboEcho, cuentaNoResuelta: false }
+    return { huboEntrante, huboEstado, huboEcho }
   }
 
   private async procesarEchoes(
