@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as consultasCatalogo from '../src/shared/catalogos/consultas.js'
 import {
   AlmacenEnMemoria,
   PausadorSeguimientosFalso,
@@ -12,7 +13,9 @@ import {
   guionLeadPrueba,
 } from './helpers/en-memoria.js'
 import { ProcesarMensajeAutorespuesta } from '../src/modules/autorespuestas/application/use-cases/procesar-mensaje-autorespuesta.js'
+import { InterpretarMensajeLead } from '../src/modules/autorespuestas/application/use-cases/interpretar-mensaje-lead.js'
 import { EnviarMensajeSaliente } from '../src/modules/whatsapp/application/use-cases/enviar-mensaje-saliente.js'
+import { InterpreteIAFalso, salidaIA } from './helpers/ia-falsa.js'
 import type { EntradaGuion } from '../src/modules/autorespuestas/domain/entities/entrada-guion.js'
 import type { EntradaProcesarAutorespuesta } from '../src/modules/whatsapp/application/ports/procesador-autorespuesta.js'
 
@@ -32,6 +35,7 @@ function crearProcesador(
   entradasGuion: EntradaGuion[] = guionLeadPrueba(),
   numerosPermitidos: string[] = [],
   pausador?: PausadorSeguimientosFalso,
+  interpretarLead?: InterpretarMensajeLead,
 ) {
   const almacen = new AlmacenEnMemoria()
   const proveedor = new ProveedorMensajesFalso()
@@ -49,6 +53,8 @@ function crearProcesador(
     enviarMensaje,
     numerosPermitidos,
     pausador,
+    undefined,
+    interpretarLead,
   )
   return { almacen, proveedor, procesar }
 }
@@ -70,6 +76,57 @@ describe('ProcesarMensajeAutorespuesta', () => {
       estado: 'capturando',
     })
     expect(proveedor.envios).toHaveLength(1)
+    expect(proveedor.envios[0]).toMatchObject({ tipo: 'text', cuerpo: textoGuion('bienvenida') })
+  })
+
+  it('envia la respuesta de rescate de la IA cuando el determinista no entiende', async () => {
+    const rescate = 'No estoy seguro de haber entendido. ¿Me compartes tu nombre completo?'
+    const { almacen, proveedor, procesar } = crearProcesador(
+      guionLeadPrueba(),
+      [],
+      undefined,
+      new InterpretarMensajeLead(
+        new InterpreteIAFalso(salidaIA({ respuesta: rescate })),
+        'asistido',
+      ),
+    )
+
+    await procesar.procesar(entrada('Hola'))
+    await procesar.procesar(entrada('Ana 123'))
+
+    expect(almacen.leads[0]?.nombre).toBeNull()
+    expect(proveedor.envios).toHaveLength(2)
+    expect(proveedor.envios[0]).toMatchObject({ cuerpo: textoGuion('bienvenida') })
+    expect(proveedor.envios[1]).toMatchObject({ tipo: 'text', cuerpo: rescate })
+  })
+
+  it('en modo total envia la respuesta redactada por la IA en cada mensaje', async () => {
+    const respuesta = 'Hola, soy el asistente de Desitec. ¿Me compartes tu nombre?'
+    const { almacen, proveedor, procesar } = crearProcesador(
+      guionLeadPrueba(),
+      [],
+      undefined,
+      new InterpretarMensajeLead(new InterpreteIAFalso(salidaIA({ respuesta })), 'total'),
+    )
+
+    await procesar.procesar(entrada('Hola'))
+
+    expect(almacen.leads).toHaveLength(1)
+    expect(proveedor.envios).toHaveLength(1)
+    expect(proveedor.envios[0]).toMatchObject({ tipo: 'text', cuerpo: respuesta })
+  })
+
+  it('en modo total usa el guion cuando la IA falla', async () => {
+    const { almacen, proveedor, procesar } = crearProcesador(
+      guionLeadPrueba(),
+      [],
+      undefined,
+      new InterpretarMensajeLead(new InterpreteIAFalso(new Error('fallo de IA')), 'total'),
+    )
+
+    await procesar.procesar(entrada('Hola'))
+
+    expect(almacen.leads).toHaveLength(1)
     expect(proveedor.envios[0]).toMatchObject({ tipo: 'text', cuerpo: textoGuion('bienvenida') })
   })
 
@@ -596,8 +653,14 @@ describe('ProcesarMensajeAutorespuesta', () => {
       cantidad: null,
       estado: 'capturando',
     })
-    expect(proveedor.envios[0]?.cuerpo).toContain('Qué tipo de')
-    expect(proveedor.envios[1]?.cuerpo).toContain('todavía no hemos definido')
+    expect(proveedor.envios[0]).toMatchObject({
+      tipo: 'text',
+      cuerpo: expect.stringContaining('Qué tipo de'),
+    })
+    expect(proveedor.envios[1]).toMatchObject({
+      tipo: 'text',
+      cuerpo: expect.stringContaining('todavía no hemos definido'),
+    })
   })
 
   it('conserva sugerencias de paneles para ofrecer alternativas cuando el cliente pide otro', async () => {
@@ -611,12 +674,109 @@ describe('ProcesarMensajeAutorespuesta', () => {
 
     expect(almacen.leads[0]?.modelos).toBeNull()
     expect(almacen.leads[0]?.contextoProducto.sugerencias.length).toBeGreaterThan(0)
-    expect(proveedor.envios[3]?.cuerpo).toContain('Encontré varios productos posibles')
-    expect(proveedor.envios[4]?.cuerpo).toContain('revisemos otras opciones')
+    expect(proveedor.envios[3]).toMatchObject({
+      tipo: 'text',
+      cuerpo: expect.stringContaining('Encontré varios productos posibles'),
+    })
+    expect(proveedor.envios[4]).toMatchObject({
+      tipo: 'text',
+      cuerpo: expect.stringContaining('revisemos otras opciones'),
+    })
+  })
+
+  it('orienta, conserva alternativas y registra una cantidad sin inventar un SKU', async () => {
+    const { almacen, procesar } = crearProcesador()
+    for (const texto of ['hola', 'Roberto', 'jose@gmail.com', 'necesito asesoria', 'asesoria']) {
+      await procesar.procesar(entrada(texto))
+    }
+    expect(almacen.leads[0]?.modelos).toBeNull()
+    await procesar.procesar(entrada('quiero paneles'))
+    const sugeridas = almacen.leads[0]?.contextoProducto.sugerencias.map((item) => item.id) ?? []
+    for (const texto of ['otro', 'necesito otro']) {
+      await procesar.procesar(entrada(texto))
+    }
+    expect(
+      almacen.leads[0]?.contextoProducto.sugerencias.every((item) => !sugeridas.includes(item.id)),
+    ).toBe(true)
+    await procesar.procesar(entrada('panel hochicki'))
+    await procesar.procesar(entrada('850'))
+    expect(almacen.leads[0]).toMatchObject({
+      cantidad: 850,
+      productosCatalogo: [],
+      estado: 'capturando',
+    })
+    expect(almacen.leads[0]?.solicitudProductoTexto).toMatch(/hochiki/iu)
+    await procesar.procesar(entrada('san pedo ixtatlan'))
+    expect(almacen.leads[0]?.estado).toBe('capturando')
+    await procesar.procesar(entrada('san pedro ixcatlan'))
+    expect(almacen.leads[0]).toMatchObject({
+      cantidad: 850,
+      productosCatalogo: [],
+      estado: 'listo_pipedrive',
+    })
+    expect(almacen.leads[0]?.ciudad).toContain('San Pedro Ixcatlán')
+  })
+
+  it('conserva correo y cantidad preliminar en la conversacion de cotizacion general', async () => {
+    const { almacen, procesar } = crearProcesador()
+    for (const texto of [
+      'Hola mucho gusto, quisiera cotizar equipo contra incendio',
+      'jose@gmai.com',
+      'piezas de que?',
+      '90',
+      'chichimequillas',
+      'san martin texmelucan',
+    ]) {
+      await procesar.procesar(entrada(texto))
+    }
+    expect(almacen.leads[0]).toMatchObject({
+      nombre: null,
+      correo: 'jose@gmai.com',
+      cantidad: 90,
+      productosCatalogo: [],
+      modelos: null,
+      estado: 'capturando',
+      completadoEn: null,
+    })
+    expect(almacen.leads[0]?.ciudad).toContain('San Martín Texmelucan')
+  })
+
+  it('ofrece una sola coincidencia como opcion y espera confirmacion', async () => {
+    const { almacen, proveedor, procesar } = crearProcesador()
+    for (const texto of ['hola', 'Roberto', 'jose@gmail.com']) {
+      await procesar.procesar(entrada(texto))
+    }
+    const buscar = vi.spyOn(consultasCatalogo, 'buscarProductosLocal').mockReturnValue({
+      tipo: 'ambiguo',
+      candidatos: [
+        {
+          producto: {
+            id: 'panel-falso',
+            nombre: 'Panel de control ficticio',
+            url: 'https://example.com/panel',
+            variantes: [],
+          },
+          motivo: 'parcial',
+          puntuacion: 50,
+        },
+      ],
+    })
+    try {
+      await procesar.procesar(entrada('quiero paneles'))
+      expect(almacen.leads[0]?.productosCatalogo).toEqual([])
+      expect(proveedor.envios[3]).toMatchObject({
+        cuerpo: expect.stringContaining('Encontré esta opción'),
+      })
+      await procesar.procesar(entrada('sí'))
+      expect(almacen.leads[0]?.productosCatalogo[0]?.nombre).toBe('Panel de control ficticio')
+    } finally {
+      buscar.mockRestore()
+    }
   })
 
   it('extrae varios datos de una solicitud libre sin inventar el modelo del catalogo', async () => {
     const { almacen, proveedor, procesar } = crearProcesador()
+    const resolver = vi.spyOn(consultasCatalogo, 'resolverUbicacionLocal')
 
     await procesar.procesar(
       entrada(
@@ -632,6 +792,18 @@ describe('ProcesarMensajeAutorespuesta', () => {
       pasoActual: 'correo',
     })
     expect(almacen.leads[0]?.productosCatalogo).toEqual([])
-    expect(proveedor.envios[0]?.cuerpo).toBe(textoGuion('pedir_correo'))
+    expect(resolver).toHaveBeenCalledWith('todo santos')
+    resolver.mockRestore()
+    expect(proveedor.envios[0]).toMatchObject({ tipo: 'text', cuerpo: textoGuion('pedir_correo') })
+    await procesar.procesar(entrada('pedro@example.com'))
+    await procesar.procesar(entrada('mi ciudad es san martin texmelucan'))
+    expect(almacen.leads[0]).toMatchObject({
+      nombre: 'Pedro',
+      cantidad: 100,
+      correo: 'pedro@example.com',
+      productosCatalogo: [],
+      estado: 'listo_pipedrive',
+    })
+    expect(almacen.leads[0]?.solicitudProductoTexto).toContain('TY658')
   })
 })
