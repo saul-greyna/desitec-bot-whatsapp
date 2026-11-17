@@ -6,7 +6,7 @@ import type {
 } from '../../domain/ports/repositorio-seguimiento-programado.js'
 import type { SeguimientoProgramado } from '../../domain/entities/seguimiento-programado.js'
 import { seguimientosProgramados, reglasSeguimiento } from '../../../../shared/db/schema/index.js'
-import { eq, and, lt } from 'drizzle-orm'
+import { eq, and, asc, lt, lte, sql } from 'drizzle-orm'
 import type { EstadoSeguimiento } from '../../domain/types/estado-seguimiento.js'
 import { randomUUID } from 'node:crypto'
 
@@ -47,28 +47,55 @@ export class RepositorioDrizzleSeguimientoProgramado implements RepositorioSegui
     return seguimiento
   }
 
-  async obtenerPendientesParaProcesar(limite: number): Promise<SeguimientoProgramado[]> {
-    const filas = await this.baseDeDatos
-      .select()
+  async reclamarPendientes(
+    limite: number,
+    ahora: Date = new Date(),
+  ): Promise<SeguimientoProgramado[]> {
+    const candidatos = await this.baseDeDatos
+      .select({ id: seguimientosProgramados.id })
       .from(seguimientosProgramados)
       .where(
         and(
           eq(seguimientosProgramados.estado, 'pendiente'),
-          lt(seguimientosProgramados.programadoPara, new Date()),
+          lte(seguimientosProgramados.programadoPara, ahora),
         ),
       )
+      .orderBy(asc(seguimientosProgramados.programadoPara))
       .limit(limite)
-    return filas.map(mapearSeguimiento)
+
+    const reclamados: SeguimientoProgramado[] = []
+    for (const candidato of candidatos) {
+      // El UPDATE condicionado al estado garantiza que solo un worker gane la fila.
+      const filas = await this.baseDeDatos
+        .update(seguimientosProgramados)
+        .set({ estado: 'en_proceso', actualizadoEn: new Date() })
+        .where(
+          and(
+            eq(seguimientosProgramados.id, candidato.id),
+            eq(seguimientosProgramados.estado, 'pendiente'),
+          ),
+        )
+        .returning()
+      const fila = filas[0]
+      if (fila) {
+        reclamados.push(mapearSeguimiento(fila))
+      }
+    }
+    return reclamados
   }
 
-  async marcarEnProceso(id: string, enProceso: boolean): Promise<void> {
-    await this.baseDeDatos
+  async recuperarEnProceso(antesDe: Date): Promise<number> {
+    const filas = await this.baseDeDatos
       .update(seguimientosProgramados)
-      .set({
-        estado: enProceso ? 'en_proceso' : 'pendiente',
-        actualizadoEn: new Date(),
-      })
-      .where(eq(seguimientosProgramados.id, id))
+      .set({ estado: 'pendiente', actualizadoEn: new Date() })
+      .where(
+        and(
+          eq(seguimientosProgramados.estado, 'en_proceso'),
+          lt(seguimientosProgramados.actualizadoEn, antesDe),
+        ),
+      )
+      .returning({ id: seguimientosProgramados.id })
+    return filas.length
   }
 
   async marcarEnviado(id: string, idMensajeMeta: string, enviadoEn: Date): Promise<void> {
@@ -89,6 +116,20 @@ export class RepositorioDrizzleSeguimientoProgramado implements RepositorioSegui
       .set({
         estado: 'fallido',
         error: error ?? null,
+        intentos: sql`${seguimientosProgramados.intentos} + 1`,
+        actualizadoEn: new Date(),
+      })
+      .where(eq(seguimientosProgramados.id, id))
+  }
+
+  async reprogramarParaReintento(id: string, error: string, programadoPara: Date): Promise<void> {
+    await this.baseDeDatos
+      .update(seguimientosProgramados)
+      .set({
+        estado: 'pendiente',
+        error: error ?? null,
+        intentos: sql`${seguimientosProgramados.intentos} + 1`,
+        programadoPara,
         actualizadoEn: new Date(),
       })
       .where(eq(seguimientosProgramados.id, id))
