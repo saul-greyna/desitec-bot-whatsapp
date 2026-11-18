@@ -22,14 +22,15 @@ infrastructure (repositorios Drizzle, HMAC, transacciones)
 
 ## Módulos
 
-| Módulo                  | Responsabilidad                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `whatsapp`              | Verificación, resolución de cuenta, recepción y normalización de eventos, HMAC, proveedores de mensajería.    |
-| `contacts`              | Entidad Contacto y su repositorio.                                                                            |
-| `conversations`         | Entidades Conversación/Mensaje y sus repositorios.                                                            |
-| `pipedrive` (pendiente) | Integración con Pipedrive (fase posterior).                                                                   |
-| `followups`             | Plantillas, reglas y seguimientos programados; programación y procesamiento.                                  |
-| `autorespuestas`        | Flujo de captura de leads: guion editable, máquina de pasos, persistencia e interpretación asistida opcional. |
+| Módulo                  | Responsabilidad                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `whatsapp`              | Verificación, resolución de cuenta, recepción y normalización de eventos, HMAC, proveedores de mensajería.      |
+| `contacts`              | Entidad Contacto y su repositorio.                                                                              |
+| `conversations`         | Entidades Conversación/Mensaje y sus repositorios.                                                              |
+| `pipedrive` (pendiente) | Integración con Pipedrive (fase posterior).                                                                     |
+| `followups`             | Plantillas, reglas y seguimientos programados; programación y procesamiento.                                    |
+| `autorespuestas`        | Flujo de captura de leads: guion editable, máquina de pasos, persistencia e interpretación asistida opcional.   |
+| `ia`                    | Generación genérica de respuestas con Gemini, presupuesto diario y cortacircuitos; no conoce el modelo de lead. |
 
 ## Selección de proveedor de mensajería
 
@@ -123,30 +124,29 @@ que usa `RecibirEventoWhatsApp`): cuenta desconocida o carga no reconocible →
 (`proximo_intento_en = null`). Los eventos `fallido` con reintento vencido se
 vuelven a intentar en el siguiente ciclo.
 
-## Interpretación asistida opcional (Gemini)
+## Redacción asistida opcional (Gemini)
 
-`InterpretarMensajeLead` ejecuta primero el intérprete determinista y decide si
-consulta el puerto `InterpreteConversacionalIA` según `IA_MODO`: en `total`
-consulta todos los mensajes para reescribir el texto; en `asistido` solo si el
-mensaje queda ambiguo (`nombre_invalido`, `correo_invalido`, `correo_ambiguo`,
-`producto_invalido`, `producto_referencia`, `producto_referencia_vacia`,
-`cantidad_invalida`, `ubicacion_invalida` o una corrección sin cambios); en
-`sombra` solo compara. El adaptador `ProveedorGeminiInterpretacion` usa
-`@google/genai`, `thinking_level: 'minimal'`, aplica timeout, un único reintento
-para `5xx`/red y un cortacircuitos en memoria.
+`OrquestadorRespuestaLead` ejecuta primero el motor determinista, que es la
+única fuente de datos, paso y estado. Después decide si consulta el puerto
+genérico `GenerarRespuestaIA` según `IA_MODO`: en `total` consulta todos los
+mensajes de texto; en `asistido` solo si la clave determinista es ambigua
+(`nombre_invalido`, `correo_invalido`, `correo_ambiguo`, `producto_invalido`,
+`producto_referencia_vacia`, `cantidad_invalida`, `cantidad_ambigua`,
+`cantidad_rango`, `cantidad_tecnica`, `ubicacion_invalida`) o una corrección no
+produjo cambios; en `sombra` solo compara y no envía el texto.
 
-La respuesta se valida con Zod y se convierte al contrato
-`SugerenciasInterpretacion`; después se vuelve a ejecutar el motor determinista,
-que decide qué campos acepta. La IA nunca persiste ni envía: si el resultado
-asistido cambia el estado, pierde datos ya capturados, intenta completar el lead
-o no aporta mejoras, se conserva el resultado determinista. La salida incluye
-`respuesta`, una sola frase de máximo 160 caracteres que reemplaza solo el cuerpo
-de **ese** mensaje. En `total` se usa en todos los mensajes si la acción final
-coincide con la determinista usada para redactarla; en `asistido`, solo como
-rescate cuando el resultado final sigue sin respuesta útil. Nunca cambia datos,
-paso, estado ni `listo_pipedrive` y no se guarda en el lead. La composición vive
-en `servidor.ts`, `trabajador.ts` y `simulador.ts`; el detalle operativo está en
-`docs/integracion-gemini.md`.
+El prompt y el contexto comercial viven en `autorespuestas`; el módulo `ia`
+recibe solo `instrucciones`, `contexto`, `historial` y
+`respuestaRespaldo: null`. `GenerarRespuestaIA` reserva la solicitud en
+`consumo_ia_diario`, llama a `ProveedorGeminiRespuesta` (`@google/genai`,
+`thinking_level: 'minimal'`, timeout, un reintento para `5xx`/red y
+cortacircuitos) y normaliza la salida a una frase de máximo 160 caracteres.
+La IA no persiste ni envía: si falla, se agota el presupuesto o pide pasar con
+un asesor sin que el motor lo haya detectado, se usa el guion determinista.
+Nunca cambia datos, paso, estado ni `listo_pipedrive` y no se guarda en el lead.
+El handoff a `en_asesor` lo decide `esSolicitudDeHumano` antes del orquestador
+y es irreversible. La composición vive en `servidor.ts`, `trabajador.ts` y
+`simulador.ts`; el detalle operativo está en `docs/integracion-gemini.md`.
 
 ## Casos de uso
 
