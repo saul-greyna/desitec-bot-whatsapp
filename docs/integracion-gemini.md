@@ -1,18 +1,16 @@
 # Integración opcional con Google Gemini
 
-Esta capa permite que Gemini interprete mensajes del bot de captura de leads y
-redacte respuestas muy breves. **No reemplaza** las reglas deterministas, la
-persistencia, la máquina de estados ni los envíos: propone datos que el motor
-existente vuelve a validar y redacta el texto del mensaje, pero el paso, el estado
-y `listo_pipedrive` se calculan siempre con las reglas.
+Esta capa permite que Gemini **redacte** las respuestas breves del bot de
+captura de leads. **No reemplaza** las reglas deterministas, la persistencia, la
+máquina de estados ni los envíos: el motor extrae y valida los datos, calcula el
+paso y el estado, y el modelo solo propone el texto del mensaje.
 
 - Proveedor único: Google Gemini mediante el SDK oficial `@google/genai`.
-- La IA no persiste, no envía mensajes por sí misma, no cambia de estado y no
-  aprueba `listo_pipedrive`.
-- En modo `total` Gemini reescribe el texto de **todas** las respuestas a partir
-  de la respuesta determinista. El guion editable de PostgreSQL
-  (`guion_flujo_lead`) sigue siendo la fuente de verdad y el respaldo si la IA
-  falla.
+- La IA no persiste, no envía mensajes por sí misma, no extrae datos del lead, no
+  cambia el paso ni el estado y no aprueba `listo_pipedrive`.
+- En modo `total` Gemini redacta **todas** las respuestas de texto. El guion
+  editable de PostgreSQL (`guion_flujo_lead`) sigue siendo el respaldo si la IA
+  falla o se agota el presupuesto.
 - Las respuestas de IA son una sola frase de máximo 160 caracteres para reducir
   tokens de salida.
 - `IA_ACTIVA` es independiente de `WHATSAPP_BOT_ACTIVO`: activar la IA no activa
@@ -23,17 +21,22 @@ y `listo_pipedrive` se calculan siempre con las reglas.
 ```text
 mensaje entrante
   └─ ProcesarMensajeAutorespuesta
-       └─ InterpretarMensajeLead
+       ├─ handoff determinista (esSolicitudDeHumano) ──▶ en_asesor, sin IA
+       └─ OrquestadorRespuestaLead
             1. interpretarMensaje + aplicarInterpretacion (determinista)
-            2. ¿modo total o mensaje ambiguo? ──no──▶ se usa el resultado determinista
-            3. sí ──▶ InterpreteConversacionalIA
-                        └─ ProveedorGeminiInterpretacion (Gemini)
-            4. sugerencias vuelven a pasar por interpretarMensaje/aplicarInterpretacion
-            5. salvaguardas: estado, completado, regresión y mejora real
-            6. se elige el texto: reescritura de la IA, rescate o guion
-            7. se conserva el determinista o se aplica el asistido
-       └─ una sola escritura en `leads` y un solo envío por `EnviarMensajeSaliente`
+            2. ¿modo total o mensaje ambiguo? ──no──▶ guion determinista
+            3. sí ──▶ GenerarRespuestaIA
+                        ├─ reserva del presupuesto diario (consumo_ia_diario)
+                        ├─ ProveedorGeminiRespuesta (respuestaRespaldo: null)
+                        └─ normalización a una frase de 160 caracteres
+            4. si la IA pide humanos sin detección determinista ──▶ se descarta
+            5. una sola escritura en `leads` y un solo envío por `EnviarMensajeSaliente`
 ```
+
+El prompt y el contexto viven en `autorespuestas`: indican el objetivo de la
+respuesta (derivado de la clave determinista), los datos ya capturados de forma
+minimizada (nombre y correo nunca se envían) y el historial reciente con correos
+y teléfonos enmascarados. El módulo `ia` solo transporta ese texto.
 
 ### Cuándo se consulta a Gemini
 
@@ -43,14 +46,24 @@ Depende de `IA_MODO`:
   agradecimientos y pasos que el determinista ya entendió.
 - `asistido`: solo cuando la interpretación determinista no entendió el mensaje:
   - `claveRespuesta` es `nombre_invalido`, `correo_invalido`, `correo_ambiguo`,
-    `producto_invalido`, `producto_referencia`, `producto_referencia_vacia`,
-    `cantidad_invalida` o `ubicacion_invalida`;
+    `producto_invalido`, `producto_referencia_vacia`, `cantidad_invalida`,
+    `cantidad_ambigua`, `cantidad_rango`, `cantidad_tecnica` o
+    `ubicacion_invalida`;
   - o la intención es `correccion` y no hubo cambios relevantes.
 - `sombra`: igual que `asistido`, pero solo compara y nunca aplica.
 
 En ningún modo se consulta para solicitudes de atención humana ni cuando el
 resultado determinista ya es `listo_pipedrive`. La decisión de derivar a un asesor
-o de completar el lead sigue siendo determinista.
+o de completar el lead sigue siendo determinista y, una vez en `en_asesor`, el
+bot deja de responder esa conversación.
+
+### Intérprete conversacional anterior
+
+`InterpretarMensajeLead` y `InterpreteConversacionalIA` siguen en el repositorio
+y se documentan más abajo como referencia histórica. Ya no se cablean en
+`servidor.ts`, `trabajador.ts` ni `simulador.ts`: la IA no propone datos ni
+sugerencias. El contrato de sugerencias y sus salvaguardas quedaron sin efecto
+para la orquestación actual.
 
 ## Contrato de sugerencias
 
@@ -129,12 +142,11 @@ Los logs redactan `*.claveApi`, `*.apiKey`, `*.GEMINI_API_KEY`, `*.texto` y
 
 ## Modos
 
-- `asistido` (por defecto): si la sugerencia aporta una mejora válida, se aplica;
-  si el mensaje sigue sin respuesta útil, se usa el texto de rescate; si no, se
-  conserva el determinista.
+- `asistido` (por defecto): Gemini redacta solo cuando el determinista no
+  entendió el mensaje o una corrección no produjo cambios; si no, se usa el guion.
 - `total`: Gemini redacta todas las respuestas. El determinista sigue extrayendo
-  y validando datos, paso y estado; la IA solo reescribe el texto. Si falla o el
-  resultado final no coincide con la acción usada para redactar, se usa el guion.
+  y validando datos, paso y estado; la IA solo propone el texto. Si falla o se
+  agota el presupuesto, se usa el guion.
 - `sombra`: consulta a Gemini y registra la comparación, pero **nunca** modifica el
   lead ni usa la respuesta redactada. Útil para evaluar calidad.
 
@@ -251,15 +263,21 @@ No existen alias: el código solo lee estos nombres. Variables antiguas como
   separación entre `IA_ACTIVA` y `WHATSAPP_BOT_ACTIVO`.
 - `tests/prueba-interprete-gemini.test.ts` — esquema Zod, respuesta de rescate,
   respuesta inválida, reintento único, cortacircuitos y timeout.
-- `tests/prueba-interpretacion-asistida.test.ts` — decisión sombra/asistido/total,
-  `sin_mejora`, `regresion`, cambio de estado, rescate, reescritura total y
-  fallback por error.
-- `tests/prueba-autorespuestas.test.ts` — envío del texto de rescate y de la
-  respuesta redactada en modo total; fallback al guion si la IA falla.
-- `tests/integracion/prueba-autorespuestas-ia.test.ts` — persistencia real del
-  nombre sugerido y del saliente redactado en modo total contra PostgreSQL.
+- `tests/prueba-orquestador-respuesta-lead.test.ts` — decisión sombra/asistido/total,
+  redacción de la IA, respaldo determinista por error o presupuesto, descarte del
+  handoff de la IA y enmascarado del historial y del mensaje actual.
+- `tests/prueba-procesador-con-orquestador.test.ts` — envío del texto redactado y
+  handoff determinista irreversible sin consultar a la IA.
+- `tests/prueba-generar-respuesta-ia.test.ts` — reserva de presupuesto,
+  normalización, reintento y fallback por error.
+- `tests/prueba-base-datos-local.test.ts` — PGlite embebido del simulador, sin
+  PostgreSQL ni Docker.
 
-Los clientes falsos (`tests/helpers/ia-falsa.ts`) evitan consumir cuota real.
+Los contratos antiguos siguen cubiertos por `tests/prueba-interpretacion-asistida.test.ts`,
+`tests/prueba-autorespuestas.test.ts` y `tests/integracion/prueba-autorespuestas-ia.test.ts`,
+pero ya no se cablean en producción. Los clientes falsos
+(`tests/helpers/ia-falsa.ts` y `tests/helpers/ia-respuesta-falsa.ts`) evitan
+consumir cuota real.
 
 ## Verificación en PowerShell
 
@@ -284,7 +302,7 @@ Remove-Item Env:IA_ACTIVA, Env:IA_MODO, Env:IA_PROVEEDOR, Env:IA_MODELO,
 $env:NODE_ENV = 'development'
 $env:WHATSAPP_DRY_RUN = 'true'
 $env:WHATSAPP_SEGUIMIENTOS_ACTIVOS = 'false'
-$env:DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/desitec_bot_sim'
+# El simulador usa PGlite en memoria: no necesita DATABASE_URL ni Docker.
 $env:WHATSAPP_BOT_ACTIVO = 'true'
 $env:IA_ACTIVA = 'false'   # primero comparar el flujo determinista
 npm run simulador
@@ -295,14 +313,15 @@ arrancarlo de nuevo:
 
 ```powershell
 Remove-Item Env:IA_ACTIVA -ErrorAction SilentlyContinue
-$env:LOG_LEVEL = 'debug'   # muestra interpretacion_ia_descartada y métricas
+$env:LOG_LEVEL = 'debug'   # muestra respuesta_lead_ia_* y métricas
 npm run simulador
 ```
 
 Después se puede repetir con `IA_ACTIVA=true` e `IA_MODO=sombra` para comparar
-sin modificar el lead. Para ver las sugerencias aplicadas y el texto de rescate,
-usar `IA_MODO=asistido`. Para que todas las respuestas las redacte Gemini, usar
-`IA_MODO=total`.
+sin enviar el texto de Gemini. Para que Gemini redacte solo cuando el motor no
+entiende, usar `IA_MODO=asistido`. Para que redacte todas las respuestas, usar
+`IA_MODO=total`. En cualquier caso los datos, el paso y el estado siguen siendo
+deterministas.
 
 En cualquier modo, si `WHATSAPP_BOT_NUMEROS_PERMITIDOS` no está vacía, hay que
 incluir el número del simulador (`5219999999999`) o dejarla vacía:
