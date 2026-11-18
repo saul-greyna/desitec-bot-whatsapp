@@ -74,18 +74,23 @@ Ver `.env.example`:
 - `WHATSAPP_BOT_NUMEROS_PERMITIDOS` — lista separada por comas de números que
   pueden activar el bot. Vacía = cualquier remitente. La comparación ignora `+`,
   espacios y la lada mexicana `52`/`521` (ver «Bot de captura de leads»).
-- `IA_ACTIVA` — `false` por defecto. Activa la interpretación asistida con Gemini;
+- `IA_ACTIVA` — `false` por defecto. Activa la redacción de respuestas con Gemini;
   **no** activa el bot ni cambia `WHATSAPP_BOT_ACTIVO`.
 - `IA_PROVEEDOR` — único valor admitido: `gemini`.
 - `IA_MODELO` — modelo de Gemini (por defecto `gemini-3.5-flash-lite`).
 - `GEMINI_API_KEY` — credencial de Google AI Studio; solo se exige con
   `IA_ACTIVA=true`. Si falta, se registra un aviso y el bot sigue determinista.
 - `IA_TIMEOUT_MS` — presupuesto total de la consulta (por defecto `4000` ms).
-- `IA_MODO` — `asistido` (aplica sugerencias validadas y, si el determinista no
-  puede responder, un texto de rescate), `total` (Gemini redacta todas las
-  respuestas en una frase, bajo las reglas deterministas) o `sombra` (solo
-  compara).
+- `IA_MODO` — `asistido` (Gemini redacta solo cuando el motor no entendió el
+  mensaje), `total` (Gemini redacta todas las respuestas en una frase, sin cambiar
+  datos ni estado) o `sombra` (solo compara, nunca envía el texto de la IA).
 - `IA_MAX_TOKENS_SALIDA` — límite de tokens de salida (por defecto `256`).
+- `IA_MAX_TOKENS_DIA` — presupuesto diario de tokens de entrada y salida (por
+  defecto `100000`). Al agotarse, el bot usa el flujo determinista.
+- `IA_MAX_SOLICITUDES_DIA` — máximo de llamadas diarias a Gemini (por defecto
+  `250`). Se reserva de forma atómica antes de cada llamada.
+- `IA_HISTORIAL_MENSAJES` — mensajes recientes enviados como contexto (por
+  defecto `6`). Los correos y teléfonos se enmascaran antes de salir.
 - `API_INTERNAL_KEY` — clave compartida para `POST /api/mensajes` y
   `POST /api/seguimientos`. Si está vacía, los endpoints no se registran (404).
 - `WHATSAPP_ACCOUNTS` — JSON con las cuentas a sembrar (`codigo`, `nombreComercial`,
@@ -211,15 +216,19 @@ npm run dev
 $env:DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/desitec_bot'
 npm run worker
 
-# 4. Simulador (terminal dedicada)
+# 4. Simulador (terminal dedicada, sin Docker)
 $env:NODE_ENV = 'development'
 $env:WHATSAPP_DRY_RUN = 'true'
 $env:WHATSAPP_SEGUIMIENTOS_ACTIVOS = 'false'
 $env:WHATSAPP_BOT_ACTIVO = 'true'
-$env:DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/desitec_bot_sim'
 $env:SIMULADOR_PORT = '3001'
 npm run simulador
 ```
+
+El simulador usa una base PostgreSQL embebida (PGlite) en memoria: aplica las
+migraciones y siembra el guion y la cuenta simulada al arrancar, sin depender de
+`DATABASE_URL` ni de Docker. Cada reinicio del proceso empieza con una base
+limpia.
 
 Abrir `http://127.0.0.1:3001/simulador`. Los mensajes, el lead, su estado y el
 paso actual se muestran en el panel. "Reiniciar" borra solo la conversacion
@@ -358,19 +367,19 @@ dispara el flujo de captura del módulo `autorespuestas`:
   normalizan (sin `+`/espacios y sin lada `52`/`521`), así que `4772905770`
   coincide con `+52 1 477 290 5770`. Para pruebas locales con una sola línea usa
   un `idNumeroTelefono` placeholder hasta conectar el webhook real de 360dialog.
-- Con `IA_ACTIVA=true` y `WHATSAPP_BOT_ACTIVO=true`, Gemini puede interpretar
-  mensajes ambiguos y redactar respuestas breves. En `IA_MODO=total` reescribe
-  todas las respuestas en una sola frase de máximo 160 caracteres; en `asistido`
-  solo propone datos y redacta un texto de rescate cuando el determinista no
-  entiende. El lead y el estado se calculan y persisten una única vez con las
-  reglas existentes (ver «Motor de respuestas determinista»).
+- Con `IA_ACTIVA=true` y `WHATSAPP_BOT_ACTIVO=true`, Gemini redacta las respuestas
+  breves. En `IA_MODO=total` redacta todas en una sola frase de máximo 160
+  caracteres; en `asistido` solo cuando el determinista no entiende el mensaje.
+  La IA no extrae datos: el lead y el estado se calculan y persisten una única vez
+  con las reglas existentes (ver «Motor de respuestas determinista»). Si falla o
+  se agota el presupuesto, se usa el guion.
 
 ## Motor de respuestas determinista
 
 El bot de leads usa reglas locales y deterministas: normalización de texto,
 catálogo de productos, catálogo geográfico, expresiones regulares y reglas de
-negocio. Opcionalmente, Gemini puede interpretar mensajes ambiguos y proponer
-datos, pero **nunca** sustituye estas reglas ni decide el estado del lead. Ver
+negocio. Opcionalmente, Gemini redacta el mensaje, pero **nunca** sustituye estas
+reglas ni decide el estado del lead. Ver
 [`docs/integracion-gemini.md`](docs/integracion-gemini.md).
 
 - La intención del mensaje se clasifica con `clasificarIntencion` (saludo,
@@ -391,21 +400,22 @@ datos, pero **nunca** sustituye estas reglas ni decide el estado del lead. Ver
   del worker.
 - La puntuación del catálogo es una **heurística interna de relevancia**, no una
   probabilidad. `confianzaCoincidencia` la traduce a `alta`/`media`/`baja`.
-- Con `IA_ACTIVA=true`, `InterpretarMensajeLead` decide según `IA_MODO`:
+- Con `IA_ACTIVA=true`, `OrquestadorRespuestaLead` decide según `IA_MODO`:
   - `asistido`: consulta Gemini solo cuando el determinista deja el mensaje
-    ambiguo; si el resultado final sigue sin respuesta útil, usa un texto de
-    rescate.
-  - `total`: consulta Gemini en todos los mensajes y usa su reescritura de una
-    frase (máximo 160 caracteres) como cuerpo, siempre que la acción final coincida
-    con la determinista.
+    ambiguo o una corrección no produjo cambios.
+  - `total`: consulta Gemini en todos los mensajes y usa su texto de una frase
+    (máximo 160 caracteres) como cuerpo.
   - `sombra`: consulta y compara, sin aplicar nada.
 
-  Las sugerencias vuelven a validarse con las mismas reglas; si no aportan una
-  mejora segura (o intentan cambiar el estado), se descartan. La IA no persiste ni
-  envía por su cuenta: la escritura sigue siendo única y el envío pasa por
-  `EnviarMensajeSaliente`. El guion sigue siendo la fuente de verdad y el respaldo
-  si Gemini falla; la respuesta redactada no se guarda como modo de la
-  conversación.
+  El motor determinista corre primero y es la única fuente de datos, paso y
+  estado; el modelo recibe `respuestaRespaldo: null` y redacta el mensaje. La
+  petición de handoff de la IA se descarta: pasar a `en_asesor` lo decide
+  `esSolicitudDeHumano` antes de consultar a Gemini y es irreversible. La IA no
+  persiste ni envía por su cuenta: la escritura sigue siendo única y el envío
+  pasa por `EnviarMensajeSaliente`. El guion es el respaldo si Gemini falla, se
+  agota el presupuesto o el lead queda `listo_pipedrive`; la respuesta redactada
+  no se guarda como modo de la conversación. El historial y el mensaje actual se
+  enmascaran antes de salir.
 
 No hay llamadas a otros proveedores ni alias de variables. Si un entorno antiguo
 conserva variables `GEMINI_*` distintas de las documentadas, se ignoran.
