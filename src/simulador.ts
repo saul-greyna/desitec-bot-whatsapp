@@ -1,13 +1,10 @@
 import 'dotenv/config'
 
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { Pool } from 'pg'
 import { crearApp } from './app.js'
 import { cargarVariablesEntorno, configuracionIA } from './shared/config/variables-entorno.js'
-import { crearBaseDeDatos } from './shared/db/cliente-bd.js'
+import { crearBaseDeDatosLocal } from './shared/db/cliente-bd-local.js'
+import type { BaseDeDatos } from './shared/db/tipos.js'
 import { crearRegistrador } from './shared/logging/registrador.js'
-import { esperarBaseDeDatos } from './shared/db/esperar-bd.js'
 import { guionFlujoLead, cuentasWhatsApp } from './shared/db/schema/index.js'
 import { GUION_FLUJO_LEAD_INICIAL } from './shared/db/guion-flujo-lead-inicial.js'
 import { ResolverCuentaWhatsApp } from './modules/whatsapp/application/use-cases/resolver-cuenta-whatsapp.js'
@@ -16,8 +13,8 @@ import { EnviarMensajeSaliente } from './modules/whatsapp/application/use-cases/
 import { RecibirEventoWhatsApp } from './modules/whatsapp/application/use-cases/recibir-evento-whatsapp.js'
 import { RegistrarMensajeSalienteHumano } from './modules/whatsapp/application/use-cases/registrar-mensaje-saliente-humano.js'
 import { ProcesarMensajeAutorespuesta } from './modules/autorespuestas/application/use-cases/procesar-mensaje-autorespuesta.js'
-import { InterpretarMensajeLead } from './modules/autorespuestas/application/use-cases/interpretar-mensaje-lead.js'
-import { crearInterpreteIA } from './modules/autorespuestas/infrastructure/ia/crear-interprete-ia.js'
+import { crearOrquestadorRespuestaLead } from './modules/autorespuestas/infrastructure/ia/crear-orquestador-respuesta-lead.js'
+import { RepositorioDrizzleMensaje } from './modules/conversations/infrastructure/repositories/repositorio-drizzle-mensaje.js'
 import { RepositorioDrizzleGuionLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-guion-lead.js'
 import { RepositorioDrizzleLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-lead.js'
 import { PausadorSeguimientosRespuesta } from './modules/followups/infrastructure/adapters/pausador-seguimientos-respuesta.js'
@@ -46,46 +43,9 @@ function validarCondicionesSeguridad(entorno: ReturnType<typeof cargarVariablesE
   if (entorno.WHATSAPP_SEGUIMIENTOS_ACTIVOS) {
     throw new Error('El simulador exige WHATSAPP_SEGUIMIENTOS_ACTIVOS=false')
   }
-  const nombreBase = new URL(entorno.DATABASE_URL).pathname.replace(/^\//, '')
-  if (!/sim|test/i.test(nombreBase)) {
-    throw new Error(
-      'El simulador exige una base PostgreSQL exclusiva (nombre con "sim" o "test"), recibido: ' +
-        nombreBase,
-    )
-  }
 }
 
-async function asegurarBaseDeDatos(cadenaConexion: string): Promise<void> {
-  const url = new URL(cadenaConexion)
-  const nombre = url.pathname.replace(/^\//, '')
-  const adminUrl = new URL(cadenaConexion)
-  adminUrl.pathname = '/postgres'
-  const poolAdmin = new Pool({ connectionString: adminUrl.toString(), max: 1 })
-  try {
-    await esperarBaseDeDatos(poolAdmin)
-    const encontrada = await poolAdmin.query('SELECT 1 FROM pg_database WHERE datname = $1', [
-      nombre,
-    ])
-    if (encontrada.rowCount === 0) {
-      const nombreSeguro = nombre.replaceAll('"', '""')
-      await poolAdmin.query(`CREATE DATABASE "${nombreSeguro}"`)
-    }
-  } finally {
-    await poolAdmin.end()
-  }
-
-  const base = new Pool({ connectionString: cadenaConexion })
-  try {
-    await esperarBaseDeDatos(base)
-    await migrate(drizzle(base), { migrationsFolder: './drizzle' })
-  } finally {
-    await base.end()
-  }
-}
-
-async function sembrarDatos(
-  baseDeDatos: ReturnType<typeof crearBaseDeDatos>['baseDeDatos'],
-): Promise<void> {
+async function sembrarDatos(baseDeDatos: BaseDeDatos): Promise<void> {
   for (const entrada of GUION_FLUJO_LEAD_INICIAL) {
     await baseDeDatos
       .insert(guionFlujoLead)
@@ -128,13 +88,16 @@ async function sembrarDatos(
 }
 
 async function principal(): Promise<void> {
-  const entorno = cargarVariablesEntorno()
+  // El simulador no usa PostgreSQL externo: el valor por defecto solo satisface
+  // la validación compartida de entorno cuando no hay un .env presente.
+  const entorno = cargarVariablesEntorno({
+    DATABASE_URL: 'postgres://simulador@localhost/simulador',
+    ...process.env,
+  })
   validarCondicionesSeguridad(entorno)
 
-  await asegurarBaseDeDatos(entorno.DATABASE_URL)
-
   const registrador = crearRegistrador(entorno.LOG_LEVEL)
-  const { baseDeDatos, cerrar } = crearBaseDeDatos(entorno.DATABASE_URL)
+  const { baseDeDatos, cerrar } = await crearBaseDeDatosLocal()
 
   await sembrarDatos(baseDeDatos)
 
@@ -160,10 +123,12 @@ async function principal(): Promise<void> {
   const pausadorSeguimientos = new PausadorSeguimientosRespuesta(seguimientosProgramados)
 
   const configuracionIa = configuracionIA(entorno)
-  const interpreteIA = crearInterpreteIA({ configuracion: configuracionIa, registrador })
-  const interpretarLead = interpreteIA
-    ? new InterpretarMensajeLead(interpreteIA, configuracionIa.modo, registrador)
-    : undefined
+  const orquestadorRespuesta = crearOrquestadorRespuestaLead({
+    configuracion: configuracionIa,
+    baseDeDatos,
+    mensajes: new RepositorioDrizzleMensaje(baseDeDatos),
+    registrador,
+  })
 
   const procesadorAutorespuesta = entorno.WHATSAPP_BOT_ACTIVO
     ? new ProcesarMensajeAutorespuesta(
@@ -173,7 +138,8 @@ async function principal(): Promise<void> {
         entorno.WHATSAPP_BOT_NUMEROS_PERMITIDOS,
         pausadorSeguimientos,
         registrador,
-        interpretarLead,
+        undefined,
+        orquestadorRespuesta,
       )
     : undefined
 
@@ -207,9 +173,10 @@ async function principal(): Promise<void> {
   registrador.info(
     {
       puerto,
+      baseDeDatos: 'pglite',
       botActivo: entorno.WHATSAPP_BOT_ACTIVO,
-      modoRespuestas: interpretarLead ? configuracionIa.modo : 'reglas',
-      modeloIA: interpretarLead ? configuracionIa.modelo : null,
+      modoRespuestas: orquestadorRespuesta ? configuracionIa.modo : 'reglas',
+      modeloIA: orquestadorRespuesta ? configuracionIa.modelo : null,
       iaActiva: configuracionIa.activa,
       iaModo: configuracionIa.modo,
       iaClaveConfigurada: configuracionIa.claveApi !== null,
