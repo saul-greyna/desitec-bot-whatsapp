@@ -11,8 +11,8 @@ import { VerificadorEstadoComercialLocal } from './modules/followups/infrastruct
 import { EnviarSeguimientoProgramado } from './modules/followups/application/use-cases/enviar-seguimiento-programado.js'
 import { ProcesarSeguimientosPendientes } from './modules/followups/application/use-cases/procesar-seguimientos-pendientes.js'
 import { ProcesarMensajeAutorespuesta } from './modules/autorespuestas/application/use-cases/procesar-mensaje-autorespuesta.js'
-import { InterpretarMensajeLead } from './modules/autorespuestas/application/use-cases/interpretar-mensaje-lead.js'
-import { crearInterpreteIA } from './modules/autorespuestas/infrastructure/ia/crear-interprete-ia.js'
+import { crearOrquestadorRespuestaLead } from './modules/autorespuestas/infrastructure/ia/crear-orquestador-respuesta-lead.js'
+import { RepositorioDrizzleMensaje } from './modules/conversations/infrastructure/repositories/repositorio-drizzle-mensaje.js'
 import { RepositorioDrizzleGuionLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-guion-lead.js'
 import { RepositorioDrizzleLead } from './modules/autorespuestas/infrastructure/repositories/repositorio-drizzle-lead.js'
 import { EnviarMensajeSaliente } from './modules/whatsapp/application/use-cases/enviar-mensaje-saliente.js'
@@ -70,10 +70,12 @@ async function principal(): Promise<void> {
   const repositorioLead = new RepositorioDrizzleLead(baseDeDatos)
   const repositorioGuionLead = new RepositorioDrizzleGuionLead(baseDeDatos)
   const configuracionIa = configuracionIA(entorno)
-  const interpreteIA = crearInterpreteIA({ configuracion: configuracionIa, registrador })
-  const interpretarLead = interpreteIA
-    ? new InterpretarMensajeLead(interpreteIA, configuracionIa.modo, registrador)
-    : undefined
+  const orquestadorRespuesta = crearOrquestadorRespuestaLead({
+    configuracion: configuracionIa,
+    baseDeDatos,
+    mensajes: new RepositorioDrizzleMensaje(baseDeDatos),
+    registrador,
+  })
   let procesadorAutorespuesta = undefined
   if (entorno.WHATSAPP_BOT_ACTIVO) {
     procesadorAutorespuesta = new ProcesarMensajeAutorespuesta(
@@ -83,7 +85,8 @@ async function principal(): Promise<void> {
       entorno.WHATSAPP_BOT_NUMEROS_PERMITIDOS,
       pausadorSeguimientos,
       registrador,
-      interpretarLead,
+      undefined,
+      orquestadorRespuesta,
     )
   }
 
@@ -184,8 +187,8 @@ async function principal(): Promise<void> {
       dryRun: entorno.WHATSAPP_DRY_RUN,
       seguimientosActivos,
       botActivo: entorno.WHATSAPP_BOT_ACTIVO,
-      modoRespuestas: interpretarLead ? configuracionIa.modo : 'reglas',
-      modeloIA: interpretarLead ? configuracionIa.modelo : null,
+      modoRespuestas: orquestadorRespuesta ? configuracionIa.modo : 'reglas',
+      modeloIA: orquestadorRespuesta ? configuracionIa.modelo : null,
       iaActiva: configuracionIa.activa,
       iaModo: configuracionIa.modo,
       iaClaveConfigurada: configuracionIa.claveApi !== null,
