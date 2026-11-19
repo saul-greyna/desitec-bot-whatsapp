@@ -54,29 +54,10 @@ export interface InterpreteConversacionalIA {
   interpretar(entrada: EntradaInterpretacionIA): Promise<SalidaInterpretacionIA>
 }
 
-export type MotivoErrorIA =
-  | 'configuracion'
-  | 'autenticacion'
-  | 'permisos'
-  | 'modelo'
-  | 'cuota'
-  | 'red'
-  | 'timeout'
-  | 'respuesta_invalida'
-  | 'proveedor'
-
 /**
- * Error controlado del puerto de IA. El adaptador lo lanza para que el
- * orquestador decida si aplica el cortacircuitos y registre un motivo estable
- * sin exponer detalles del proveedor ni del mensaje del cliente.
+ * El módulo genérico `ia` es el dueño del error para que el cortacircuitos, el
+ * clasificador y ambos adaptadores compartan la misma clase. Este puerto lo
+ * reexporta mientras el intérprete determinista sigue vigente.
  */
-export class ErrorIA extends Error {
-  constructor(
-    readonly motivo: MotivoErrorIA,
-    mensaje: string,
-    readonly reintentable = false,
-  ) {
-    super(mensaje)
-    this.name = 'ErrorIA'
-  }
-}
+export { ErrorIA } from '../../../ia/domain/ports/generador-respuesta-ia.js'
+export type { MotivoErrorIA } from '../../../ia/domain/ports/generador-respuesta-ia.js'
