@@ -95,14 +95,15 @@ Las sugerencias no se aplican a ciegas:
 ## Respuesta redactada por la IA (solo texto)
 
 El contrato de salida incluye `respuesta: string | null`. Es una sola frase en
-español, de máximo 160 caracteres, que Gemini redacta a partir de la respuesta
-que enviaría el flujo determinista (`respuestaGuion`) o, si no existe, del estado
-del lead.
+español, de máximo 160 caracteres, que Gemini redacta libremente a partir del
+objetivo determinista (`claveRespuesta`), del estado del lead y del historial
+minimizado. No se le envía el texto literal del guion: la IA propone el texto y
+el guion sigue siendo el respaldo.
 
-- En modo `total` se usa como cuerpo de la respuesta en todos los mensajes,
-  siempre que el resultado final conserve la misma acción determinista con la que
-  se redactó. Si las sugerencias de la IA cambian la acción final, el texto
-  quedaría desfasado y se usa el guion.
+- En modo `total` se usa como cuerpo de la respuesta en todos los mensajes de
+  texto. La IA no propone datos ni cambios de estado, así que no hay una acción
+  alternativa que revalidar: si pide humanos sin que el motor lo haya detectado,
+  se descarta (ver «Salvaguardas»).
 - En modo `asistido` se usa solo como rescate, cuando el resultado final conserva
   una clave sin respuesta útil (`nombre_invalido`, `correo_invalido`,
   `correo_ambiguo`, `producto_invalido`, `producto_referencia_vacia`,
@@ -110,7 +111,8 @@ del lead.
 - En modo `sombra` nunca se usa.
 - Las claves cuya respuesta determinista ya aporta candidatos concretos (por
   ejemplo `producto_referencia`) conservan el guion en `asistido`; en `total` la
-  IA puede reescribir el texto, pero no cambia los candidatos.
+  IA redacta el texto, pero los candidatos siguen saliendo del motor
+  determinista.
 - No cambia datos, paso, estado ni `listo_pipedrive`; no se persiste en el lead.
   Cada mensaje vuelve a pasar por el motor determinista.
 - No puede inventar productos, precios, existencias, plazos ni promesas.
@@ -118,9 +120,9 @@ del lead.
   esquema, se conserva el guion determinista.
 - Se envía con `EnviarMensajeSaliente` como cualquier otro mensaje; el adaptador
   nunca envía por su cuenta.
-- El prompt pide una sola frase y el adaptador recorta a 160 caracteres antes de
-  devolver la salida. El esquema Zod admite hasta 200 para no descartar textos
-  apenas más largos.
+- El prompt pide una sola frase y el normalizador conserva una sola frase útil y
+  recorta a 160 caracteres antes de devolver la salida. El esquema Zod admite
+  hasta 200 para no descartar textos apenas más largos.
 
 ## Minimización de datos
 
@@ -133,20 +135,20 @@ Nunca se envían el nombre ni el correo ya capturados. Al proveedor solo viajan:
 - productos confirmados (nombre y cantidad);
 - contexto de producto: última consulta, marca, contadores, sugerencias y
   rechazados;
-- `respuestaGuion` en modo `total`: el texto determinista ya interpolado, sin
-  `{{nombre}}` ni `{{correo}}`. Si el guion usa esos marcadores, no se envía a la
-  IA y se responde con el guion normal.
+- `claveRespuesta` y `objetivo`, que indican qué dato capturar sin enviar el
+  texto literal del guion.
 
 Los logs redactan `*.claveApi`, `*.apiKey`, `*.GEMINI_API_KEY`, `*.texto` y
 `*.prompt`. No se registran el mensaje completo ni la respuesta cruda del modelo.
 
 ## Modos
 
-- `asistido` (por defecto): Gemini redacta solo cuando el determinista no
-  entendió el mensaje o una corrección no produjo cambios; si no, se usa el guion.
-- `total`: Gemini redacta todas las respuestas. El determinista sigue extrayendo
-  y validando datos, paso y estado; la IA solo propone el texto. Si falla o se
-  agota el presupuesto, se usa el guion.
+- `total` (por defecto): Gemini redacta todas las respuestas de forma libre a
+  partir del objetivo determinista. El determinista sigue extrayendo y validando
+  datos, paso y estado; la IA solo propone el texto. Si falla o se agota el
+  presupuesto, se usa el guion.
+- `asistido`: Gemini redacta solo cuando el determinista no entendió el mensaje o
+  una corrección no produjo cambios; si no, se usa el guion.
 - `sombra`: consulta a Gemini y registra la comparación, pero **nunca** modifica el
   lead ni usa la respuesta redactada. Útil para evaluar calidad.
 
@@ -156,23 +158,19 @@ pero el prompt de entrada sigue siendo el costo principal.
 
 ## Salvaguardas
 
-El resultado asistido se descarta y se conserva el determinista cuando:
+La respuesta de la IA se descarta y se conserva el guion determinista cuando:
 
-- `sombra`: el modo es `sombra`.
-- `sin_mejora`: el resultado asistido es idéntico al determinista.
-- `cambio_estado`: el asistido cambiaría el estado del lead salvo el caso de
-  completado.
-- `riesgo_completado`: el asistido intentaría pasar a `listo_pipedrive` sin
-  aclaración pendiente.
-- `aclaracion_completaria`: el asistido completaría el lead pero Gemini pidió
-  aclaración.
-- `regresion`: el asistido perdería nombre, correo, cantidad, ubicación, solicitud
-  o productos ya capturados.
-- `error`: Gemini falló, agotó el tiempo, devolvió datos inválidos o el
-  cortacircuitos está abierto.
+- `sombra`: el modo es `sombra` (se consulta, pero nunca se envía).
+- `derivar_a_humano`: Gemini pide atención humana sin que el motor lo haya
+  detectado; el handoff real sigue siendo determinista e irreversible.
+- `error`: Gemini falló, agotó el tiempo, devolvió un JSON vacío o fuera del
+  esquema, o el cortacircuitos está abierto.
+- `presupuesto`: se agotaron las solicitudes o los tokens diarios.
 
-En todos los casos se registra el diagnóstico (`claveDeterminista`,
-`claveAsistida`, `intencionIA`, `requiereAclaracion`) sin datos personales.
+Como la IA no extrae datos ni cambia estado, no hay sugerencias que revalidar:
+los datos, el paso y el estado siempre los decide el motor. En los descartes se
+registra el diagnóstico (`claveDeterminista`, `motivo`, `motivoError`) sin datos
+personales.
 
 ## Timeout, reintentos y cortacircuitos
 
@@ -191,7 +189,7 @@ contenido, no una caída del proveedor.
 
 ## Variables de entorno
 
-- `IA_ACTIVA` (opcional, `false` por defecto): activa la capa de IA. No modifica
+- `IA_ACTIVA` (opcional, `true` por defecto): activa la capa de IA. No modifica
   el bot de WhatsApp.
 - `IA_PROVEEDOR` (opcional, `gemini`): único valor admitido. Un valor distinto
   invalida el arranque.
@@ -200,7 +198,7 @@ contenido, no una caída del proveedor.
   falta, se registra un aviso y se usa el flujo determinista.
 - `IA_TIMEOUT_MS` (opcional, `4000`): presupuesto total de la consulta
   (500–30000 ms).
-- `IA_MODO` (opcional, `asistido`): `sombra`, `asistido` o `total`.
+- `IA_MODO` (opcional, `total`): `sombra`, `asistido` o `total`.
 - `IA_MAX_TOKENS_SALIDA` (opcional, `256`): límite de tokens de salida
   (64–4096). Con respuestas de una frase, `256` es suficiente.
 
@@ -210,21 +208,17 @@ No existen alias: el código solo lee estos nombres. Variables antiguas como
 ## Activación
 
 1. Copiar el bloque de `.env.example` a `.env` (o al gestor de secretos).
-2. Definir la credencial y activar la IA:
+2. Poner la credencial de Google AI Studio. El bot y la IA ya están activos por
+   defecto (`WHATSAPP_BOT_ACTIVO=true`, `IA_ACTIVA=true`, `IA_MODO=total`), así
+   que no hace falta declararlos:
 
    ```dotenv
-   WHATSAPP_BOT_ACTIVO=true
-   IA_ACTIVA=true
-   IA_PROVEEDOR=gemini
-   IA_MODELO=gemini-3.5-flash-lite
    GEMINI_API_KEY=<credencial>
-   IA_TIMEOUT_MS=4000
-   IA_MODO=total
-   IA_MAX_TOKENS_SALIDA=256
    ```
 
-   Con `IA_MODO=total`, Gemini redacta todas las respuestas del bot. Con
-   `asistido`, solo interviene en mensajes ambiguos; con `sombra`, solo compara.
+   Con `IA_MODO=total`, Gemini redacta libremente todas las respuestas del bot.
+   Con `asistido`, solo interviene en mensajes ambiguos; con `sombra`, solo
+   compara. Para volver al guion determinista, usar `IA_ACTIVA=false`.
 
 3. Mantener `WHATSAPP_DRY_RUN=true` hasta validar el flujo con el simulador.
 4. Arrancar servidor/worker (o el simulador) y revisar los logs
@@ -291,49 +285,30 @@ npm run test:integracion
 npm run build
 ```
 
-Para probar la conversación sin proveedor real, usar el simulador:
+Para probar la conversación sin proveedor real, usar el simulador. Con los
+defaults actuales no hace falta definir variables: el simulador usa PGlite en
+memoria (sin `DATABASE_URL` ni Docker), el bot y la IA están activos en modo
+`total`; solo hace falta la `GEMINI_API_KEY` real en `.env`. Si en la sesión
+quedaron valores de pruebas anteriores, limpiarlos una vez porque `dotenv` no
+los sobrescribe:
 
 ```powershell
-# Limpiar valores de sesiones anteriores: dotenv no los sobrescribe.
 Remove-Item Env:IA_ACTIVA, Env:IA_MODO, Env:IA_PROVEEDOR, Env:IA_MODELO,
   Env:GEMINI_API_KEY, Env:IA_TIMEOUT_MS, Env:IA_MAX_TOKENS_SALIDA `
   -ErrorAction SilentlyContinue
 
-$env:NODE_ENV = 'development'
-$env:WHATSAPP_DRY_RUN = 'true'
-$env:WHATSAPP_SEGUIMIENTOS_ACTIVOS = 'false'
-# El simulador usa PGlite en memoria: no necesita DATABASE_URL ni Docker.
-$env:WHATSAPP_BOT_ACTIVO = 'true'
-$env:IA_ACTIVA = 'false'   # primero comparar el flujo determinista
+$env:LOG_LEVEL = 'debug'   # opcional: muestra respuesta_lead_ia_* y métricas
 npm run simulador
 ```
 
-Para volver a probar con IA, detener el simulador, quitar el valor de la sesión y
-arrancarlo de nuevo:
+El log de arranque debe mostrar `botActivo:true`, `modoRespuestas:"total"` e
+`iaClaveConfigurada:true`. Para comparar con el guion determinista, parar el
+simulador y arrancarlo de nuevo con `$env:IA_ACTIVA = 'false'` o con
+`$env:IA_MODO = 'sombra'`. En cualquier caso los datos, el paso y el estado
+siguen siendo deterministas.
 
-```powershell
-Remove-Item Env:IA_ACTIVA -ErrorAction SilentlyContinue
-$env:LOG_LEVEL = 'debug'   # muestra respuesta_lead_ia_* y métricas
-npm run simulador
-```
-
-Después se puede repetir con `IA_ACTIVA=true` e `IA_MODO=sombra` para comparar
-sin enviar el texto de Gemini. Para que Gemini redacte solo cuando el motor no
-entiende, usar `IA_MODO=asistido`. Para que redacte todas las respuestas, usar
-`IA_MODO=total`. En cualquier caso los datos, el paso y el estado siguen siendo
-deterministas.
-
-En cualquier modo, si `WHATSAPP_BOT_NUMEROS_PERMITIDOS` no está vacía, hay que
-incluir el número del simulador (`5219999999999`) o dejarla vacía:
-
-```powershell
-$env:WHATSAPP_BOT_NUMEROS_PERMITIDOS = ''
-$env:IA_ACTIVA = 'true'
-$env:IA_MODO = 'total'
-$env:GEMINI_API_KEY = '<credencial>'
-$env:IA_MAX_TOKENS_SALIDA = '256'
-npm run simulador
-```
+Si `WHATSAPP_BOT_NUMEROS_PERMITIDOS` no está vacía, hay que incluir el número del
+simulador (`5219999999999`) o dejarla vacía en `.env`.
 
 ## Limitaciones conocidas
 
