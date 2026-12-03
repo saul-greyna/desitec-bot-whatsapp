@@ -30,7 +30,7 @@ Mantén:
 ```env
 WHATSAPP_DRY_RUN=true
 WHATSAPP_SEGUIMIENTOS_ACTIVOS=false
-WHATSAPP_BOT_ACTIVO=false
+WHATSAPP_BOT_ACTIVO=false # opcional: por defecto está en true
 ```
 
 ### 2) Base de datos
