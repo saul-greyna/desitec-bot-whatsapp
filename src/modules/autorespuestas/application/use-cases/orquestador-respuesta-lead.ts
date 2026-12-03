@@ -17,7 +17,10 @@ import type {
 import type { MensajeHistorialIA } from '../../../ia/domain/types/mensaje-historial.js'
 import type { RepositorioMensaje } from '../../../conversations/domain/ports/repositorio-mensaje.js'
 import type { RegistradorApp } from '../../../../shared/logging/registrador.js'
-import { construirContextoRespuestaLead, historialMinimizado } from '../services/contexto-respuesta-lead.js'
+import {
+  construirContextoRespuestaLead,
+  historialMinimizado,
+} from '../services/contexto-respuesta-lead.js'
 
 export type ModoRespuestaLead = 'sombra' | 'asistido' | 'total'
 
@@ -26,11 +29,7 @@ export type OpcionesOrquestarRespuestaLead = {
   codigoCuenta: string
 }
 
-export type MotivoRespuestaIA =
-  | 'no_aplica'
-  | MotivoOmisionIA
-  | 'sombra'
-  | 'derivar_a_humano_ia'
+export type MotivoRespuestaIA = 'no_aplica' | MotivoOmisionIA | 'sombra' | 'derivar_a_humano_ia'
 
 export type DiagnosticoRespuestaLead = {
   origen: 'ia' | 'determinista'
