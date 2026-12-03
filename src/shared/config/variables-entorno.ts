@@ -58,15 +58,18 @@ const esquemaEntorno = z.object({
   WHATSAPP_SEGUIMIENTOS_INTERVALO_MS: z.coerce.number().int().positive().default(30_000),
   WHATSAPP_SEGUIMIENTOS_LOTE: z.coerce.number().int().positive().default(50),
   WHATSAPP_PAUSAR_SEGUIMIENTOS_POR_RESPUESTA: booleanoDeCadena.default(false),
-  WHATSAPP_BOT_ACTIVO: booleanoDeCadena.default(false),
+  WHATSAPP_BOT_ACTIVO: booleanoDeCadena.default(true),
   WHATSAPP_BOT_NUMEROS_PERMITIDOS: listaDeNumeros,
-  IA_ACTIVA: booleanoDeCadena.default(false),
+  IA_ACTIVA: booleanoDeCadena.default(true),
   IA_PROVEEDOR: z.enum(['gemini']).default('gemini'),
   IA_MODELO: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   GEMINI_API_KEY: cadenaNoVacia,
   IA_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(4_000),
-  IA_MODO: z.enum(['sombra', 'asistido', 'total']).default('asistido'),
+  IA_MODO: z.enum(['sombra', 'asistido', 'total']).default('total'),
   IA_MAX_TOKENS_SALIDA: z.coerce.number().int().min(64).max(4_096).default(256),
+  IA_MAX_TOKENS_DIA: z.coerce.number().int().positive().max(10_000_000).default(100_000),
+  IA_MAX_SOLICITUDES_DIA: z.coerce.number().int().positive().max(100_000).default(250),
+  IA_HISTORIAL_MENSAJES: z.coerce.number().int().min(0).max(20).default(6),
   API_INTERNAL_KEY: cadenaNoVacia,
   WEBHOOK_BODY_LIMIT: z.coerce.number().int().positive().default(1_048_576),
   WHATSAPP_ACCOUNTS: z
@@ -99,6 +102,9 @@ export type ConfiguracionIA = {
   timeoutMs: number
   modo: 'sombra' | 'asistido' | 'total'
   maxTokensSalida: number
+  maxTokensDia: number
+  maxSolicitudesDia: number
+  historialMaximo: number
 }
 
 /**
@@ -114,6 +120,9 @@ export function configuracionIA(entorno: VariablesEntorno): ConfiguracionIA {
     timeoutMs: entorno.IA_TIMEOUT_MS,
     modo: entorno.IA_MODO,
     maxTokensSalida: entorno.IA_MAX_TOKENS_SALIDA,
+    maxTokensDia: entorno.IA_MAX_TOKENS_DIA,
+    maxSolicitudesDia: entorno.IA_MAX_SOLICITUDES_DIA,
+    historialMaximo: entorno.IA_HISTORIAL_MENSAJES,
   }
 }
 
