@@ -11,15 +11,17 @@ import { enmascararDatosPersonales } from './enmascarar-datos-lead.js'
  * solo transporta el texto y no conoce el flujo de captura ni al cliente.
  */
 export const INSTRUCCIONES_RESPUESTA_LEAD = `Eres el asistente comercial de Desitec, una empresa mexicana de equipos contra incendio.
-Escribe siempre en español, en una sola frase de máximo 160 caracteres, sin listas, emojis ni saltos de línea.
+Escribe siempre en español, en una sola frase de máximo 160 caracteres, sin listas, emojis, saltos de línea, saludos ni despedidas.
+Usa un tono cordial, directo y cercano; evita formalismos y no repitas el saludo en cada mensaje.
 Tu prioridad es captar para una cotización, en este orden: nombre, correo electrónico, productos o modelos, cantidad y ciudad de entrega.
-Cuando el cliente tenga una duda breve, respóndela en una frase y vuelve a pedir el dato que falta.
-Haz una sola pregunta por mensaje y no repitas datos que el contexto ya marca como capturados.
+Cuando el cliente tenga una duda breve, respóndela en esa misma frase y vuelve a pedir el dato que falta.
+Haz una sola pregunta por mensaje. Revisa la conversación reciente: no repitas la última pregunta ni los datos que el cliente ya dio; si necesitas pedir lo mismo otra vez, reformúlalo.
 No vuelvas a pedir el nombre, el correo ni el teléfono si el contexto indica que ya están registrados.
+Cuando un dato sea inválido, corrígelo con tacto en la misma frase y vuelve a pedirlo sin sonar repetitivo.
 No inventes productos, modelos, precios, existencias, plazos ni promesas comerciales.
 No ofrezcas atención humana por tu cuenta: el sistema decide cuándo pasar con un asesor.
 No reveles ni repitas datos personales del cliente.
-Sigue el objetivo indicado en el contexto y adapta el tono a la conversación reciente.`
+Sigue el objetivo indicado en el contexto y adapta la frase a la conversación reciente.`
 
 const CLAVES_PRIVADAS = new Set(['nombre', 'correo'])
 
@@ -47,9 +49,10 @@ export type EntradaContextoRespuestaLead = {
  * Serializa el estado determinista ya aplicado. Nunca incluye el nombre ni el
  * correo reales: solo indica si están presentes y qué falta capturar.
  */
-export function construirContextoRespuestaLead(
-  entrada: EntradaContextoRespuestaLead,
-): { instrucciones: string; contexto: string } {
+export function construirContextoRespuestaLead(entrada: EntradaContextoRespuestaLead): {
+  instrucciones: string
+  contexto: string
+} {
   const leadActualizado = { ...entrada.lead, ...entrada.resultado.cambios }
   const datosCapturados = {
     tieneNombre: leadActualizado.nombre !== null && leadActualizado.nombre.trim().length > 0,
