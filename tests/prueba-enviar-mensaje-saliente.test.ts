@@ -46,6 +46,7 @@ function sembrarEntrante(almacen: AlmacenEnMemoria, creadoEn: Date, idWa = '5215
     tipo: 'text',
     cuerpo: 'Hola',
     estado: null,
+    cargaUtil: null,
     creadoEn,
   })
 }
